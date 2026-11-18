@@ -151,6 +151,9 @@ choose_legend_position <- function(rows, tab, bands, legend_rows,
 #' @param landscape    Rotate the figure 90 degrees counter-clockwise (features
 #'                     along x, correlation up y, label bars on top).
 #' @param label_size   Text size (mm) of the supergroup label bars.
+#' @param y_text_size  Text size (pt) of the feature names (portrait).
+#' @param y_text_angle Angle (degrees, counter-clockwise) of the feature names
+#'                     (portrait). The landscape figure keeps its own 90 degrees.
 #' @param row_fill     Fraction of a row's height the dodged regions span.
 #' @param row_mm       Approximate millimetres per row on the saved figure;
 #'                     used only to fit the supergroup labels into their bands.
@@ -171,6 +174,8 @@ feature_correlation_bands <- function(df,
                                       band_alpha = SUPERGROUP_BAND_ALPHA,
                                       label_alpha = SUPERGROUP_LABEL_ALPHA,
                                       label_size = 4.2,
+                                      y_text_size  = 16,
+                                      y_text_angle = 20,
                                       landscape  = FALSE,
                                       legend_position = "auto",
                                       legend_from = NULL,
@@ -387,7 +392,8 @@ feature_correlation_bands <- function(df,
       plot.subtitle    = ggplot2::element_text(size = 16, colour = "grey30"),
       axis.title.x     = ggplot2::element_text(size = 18, face = "bold",
                                                margin = ggplot2::margin(t = 10)),
-      axis.text.y      = ggplot2::element_text(size = 14, hjust = 1,
+      axis.text.y      = ggplot2::element_text(size = y_text_size, hjust = 1,
+                                               angle = y_text_angle,
                                                colour = "black"),
       axis.text.x      = ggplot2::element_text(size = 16),
       legend.title     = ggplot2::element_text(size = 18, face = "bold"),
