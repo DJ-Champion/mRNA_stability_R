@@ -395,7 +395,11 @@ feature_correlation_bands <- function(df,
       plot.subtitle    = ggplot2::element_text(size = 16, colour = "grey30"),
       axis.title.x     = ggplot2::element_text(size = 18, face = "bold",
                                                margin = ggplot2::margin(t = 10)),
+      # For a negative angle ggplot takes the horizontal anchor from vjust, so
+      # vjust = 1 puts the name's right end at the tick; a positive angle takes
+      # hjust = 1 directly.
       axis.text.y      = ggplot2::element_text(size = y_text_size, hjust = 1,
+                                               vjust = if (y_text_angle < 0) 1 else 0.5,
                                                angle = y_text_angle,
                                                colour = "black"),
       axis.text.x      = ggplot2::element_text(size = 16),
@@ -413,7 +417,7 @@ feature_correlation_bands <- function(df,
                                                linewidth = 0.5),
       # Room on the right for the label bars, which draw outside the panel.
       plot.margin      = if (landscape) ggplot2::margin(24, 10, 10, 10, unit = "mm")
-                         else ggplot2::margin(10, 24, 10, 30, unit = "mm")
+                         else ggplot2::margin(10, 24, 10, 10, unit = "mm")
     )
   if (landscape) {
     # After the flip the feature names are the horizontal axis text.
