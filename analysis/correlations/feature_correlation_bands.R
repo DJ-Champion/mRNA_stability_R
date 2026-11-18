@@ -153,7 +153,9 @@ choose_legend_position <- function(rows, tab, bands, legend_rows,
 #' @param label_size   Text size (mm) of the supergroup label bars.
 #' @param y_text_size  Text size (pt) of the feature names (portrait).
 #' @param y_text_angle Angle (degrees, counter-clockwise) of the feature names
-#'                     (portrait). The landscape figure keeps its own 90 degrees.
+#'                     (portrait).
+#' @param x_text_angle Angle (degrees, counter-clockwise) of the feature names
+#'                     in the landscape figure.
 #' @param row_fill     Fraction of a row's height the dodged regions span.
 #' @param row_mm       Approximate millimetres per row on the saved figure;
 #'                     used only to fit the supergroup labels into their bands.
@@ -176,6 +178,7 @@ feature_correlation_bands <- function(df,
                                       label_size = 4.2,
                                       y_text_size  = 16,
                                       y_text_angle = 20,
+                                      x_text_angle = 60,
                                       landscape  = FALSE,
                                       legend_position = "auto",
                                       legend_from = NULL,
@@ -421,8 +424,9 @@ feature_correlation_bands <- function(df,
       plot.subtitle = ggplot2::element_text(
         size = 16, colour = "grey30",
         margin = ggplot2::margin(b = bar_mm + 4, unit = "mm")),
-      axis.text.x = ggplot2::element_text(size = 14, angle = 90, hjust = 1,
-                                          vjust = 0.5, colour = "black"),
+      axis.text.x = ggplot2::element_text(size = 14, angle = x_text_angle,
+                                          hjust = 1, vjust = 1,
+                                          colour = "black"),
       axis.text.y = ggplot2::element_text(size = 16, angle = 0, hjust = 1),
       axis.ticks.x = ggplot2::element_line(colour = "grey40", linewidth = 0.5),
       axis.ticks.length.x = ggplot2::unit(2.5, "mm"),
