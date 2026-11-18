@@ -177,7 +177,7 @@ feature_correlation_bands <- function(df,
                                       label_alpha = SUPERGROUP_LABEL_ALPHA,
                                       label_size = 4.2,
                                       y_text_size  = 16,
-                                      y_text_angle = 20,
+                                      y_text_angle = -20,
                                       x_text_angle = 60,
                                       landscape  = FALSE,
                                       legend_position = "auto",
@@ -413,7 +413,7 @@ feature_correlation_bands <- function(df,
                                                linewidth = 0.5),
       # Room on the right for the label bars, which draw outside the panel.
       plot.margin      = if (landscape) ggplot2::margin(24, 10, 10, 10, unit = "mm")
-                         else ggplot2::margin(10, 24, 10, 10, unit = "mm")
+                         else ggplot2::margin(10, 24, 10, 30, unit = "mm")
     )
   if (landscape) {
     # After the flip the feature names are the horizontal axis text.
