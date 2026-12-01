@@ -126,8 +126,9 @@ figure5_tables <- function(df, compartment = "cytoplasm") {
 # =============================================================================
 suppressPackageStartupMessages(library(ggplot2))
 
-#' Gini (x) vs robust MFE z-score (y): hex density (about 1.4k genes is too
-#' many points for a scatter to read), with the Spearman rho and n.
+#' Gini (x) vs robust MFE z-score (y): hexagonal bins (about 1.4k genes is too
+#' many points for a scatter to read), with the Spearman rho and n. The fill
+#' is the number of genes in each hexagon (a count, not a density).
 #' Gini rises with structure; the MFE z-score falls with it.
 #'
 #' The axes show the full range of both measures (no cropping), so the heavy
@@ -138,7 +139,7 @@ f5_plot_a <- function(a, compartment = "cytoplasm", base_size = 16) {
                  format(ct$n, big.mark = ","))
   p <- ggplot(d, aes(gini, mfe_z)) +
     geom_hex(bins = 35) +
-    scale_fill_viridis_c(trans = "log10", name = "Genes") +
+    scale_fill_viridis_c(trans = "log10", name = "Count") +
     labs(title = "Probing and predicted structure", subtitle = lab,
          x = f5_measure_labels(compartment)[["probing"]],
          y = f5_measure_labels(compartment)[["prediction"]]) +
