@@ -84,6 +84,10 @@ RNAstab/
 │   │   └── quadrant_export.R
 │   ├── cross_species/
 │   │   └── cross_species_probing_concordance.R
+│   ├── structure/
+│   │   ├── figure5.R, figure6.R, figure6_b.R
+│   │   └── ultrafolder_go.R            # GO ORA + GSEA of ultrafolders,
+│   │                                   # Alu / 3' UTR length confound checks
 │   └── models/                         # two XGBoost models: Baseline, Structure
 │       ├── xgb_structure_features.R    # feature blocks + eligible row set
 │       ├── xgb_structure_comparison.R  # tune, fit, evaluate, write tables
