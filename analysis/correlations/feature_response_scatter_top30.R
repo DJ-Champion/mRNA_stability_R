@@ -7,6 +7,7 @@
 #     labelled (was 20%)
 #   - larger axis titles and tick numbers
 #   - both axes tick every 0.1, with a major gridline at each tick (no minor)
+#   - square panel, both axes fixed at +/-0.6 (axis_limit = NULL to free them)
 #
 # The scatter function below is a copy of feature_response_scatter(); the
 # original file runs its plots when sourced, so it is not sourced here. See it
@@ -101,6 +102,9 @@ suppressPackageStartupMessages({
 #' @param axis_text_size  Axis tick-number font size.
 #' @param axis_step       Spacing of tick labels and major gridlines on both
 #'                       axes (default 0.1).
+#' @param axis_limit      Both axes run from -axis_limit to +axis_limit on a
+#'                       square panel (default 0.6). NULL = fit to the data,
+#'                       panel shape free.
 #' @param repel_args      Named list overriding ggrepel::geom_text_repel()
 #'                       settings (see `repel_defaults` in the body).
 #' @return list(plot, table). Table columns:
@@ -131,6 +135,7 @@ feature_response_scatter <- function(df,
                                      axis_title_size = 16,
                                      axis_text_size  = 14,
                                      axis_step       = 0.1,
+                                     axis_limit      = 0.6,
                                      repel_args      = list()) {
 
   method   <- match.arg(method)
@@ -411,11 +416,25 @@ feature_response_scatter <- function(df,
                      sprintf("top %d%% labelled",
                              round((1 - label_quantile) * 100)))
 
-  # Ticks every `axis_step` on both axes, covering the data range
+  # Fixed symmetric axes: warn rather than silently clip a point
+  if (!is.null(axis_limit)) {
+    out_of_range <- abs(result$correlation_x) > axis_limit |
+                    abs(result$correlation_y) > axis_limit
+    if (any(out_of_range)) {
+      warning(sum(out_of_range), " point(s) fall outside +/-", axis_limit,
+              ": ", paste(result$variable[out_of_range], collapse = ", "))
+    }
+  }
+
+  # Ticks every `axis_step` on both axes, covering the data range (or the
+  # fixed limits)
   tick_seq <- function(v) {
-    seq(floor(min(v, 0) / axis_step + 1e-9) * axis_step,
-        ceiling(max(v, 0) / axis_step - 1e-9) * axis_step,
-        by = axis_step)
+    if (!is.null(axis_limit)) v <- c(-axis_limit, axis_limit)
+    # round(): -6 * 0.1 is -0.6000000000000001, which falls just outside
+    # the -0.6 limit and drops the end tick
+    round(seq(floor(min(v, 0) / axis_step + 1e-9) * axis_step,
+              ceiling(max(v, 0) / axis_step - 1e-9) * axis_step,
+              by = axis_step), 10)
   }
   fmt_tick <- function(x) sprintf("%.1f", round(x, 10))
 
@@ -467,7 +486,15 @@ feature_response_scatter <- function(df,
                                 labels = fmt_tick) +
     ggplot2::scale_y_continuous(breaks = tick_seq(result$correlation_y),
                                 labels = fmt_tick) +
-    ggplot2::coord_cartesian(clip = "off") +
+    (if (is.null(axis_limit)) {
+      ggplot2::coord_cartesian(clip = "off")
+    } else {
+      # Square panel, exactly +/- axis_limit on both axes (no padding)
+      ggplot2::coord_fixed(ratio = 1,
+                           xlim = c(-axis_limit, axis_limit),
+                           ylim = c(-axis_limit, axis_limit),
+                           expand = FALSE, clip = "off")
+    }) +
     ggplot2::labs(
       title    = title,
       #subtitle = paste(subtitle_bits, collapse = " · "),
