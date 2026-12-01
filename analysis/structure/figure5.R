@@ -5,7 +5,8 @@
 #    (MFE - null median) / (1.4826 * MAD) over esl-shuffle nulls (worker.sh).
 # B: probing-MFE correlations across regions and thermodynamic metrics, with
 #    C+G%, length and (full mRNA only) expression alongside as the
-#    confounders the paper is about.
+#    confounders the paper is about, and half-life and translation efficiency
+#    below them as the responses.
 #
 # NO ADJUSTMENT. The point of the figure is to show what might be confounding,
 # so nothing is adjusted for length, C+G, coverage or expression: every number
@@ -58,12 +59,17 @@ F5_COMPARTMENTS <- c("cytoplasm", "nucleoplasm")
 F5_METRICS      <- c("rnafold_score", "rnafold_zscore", "rnafold_per_nt",
                      "mfe_delta", "rnalfold_score", "rnalfold_zscore")
 F5_SEQ_METRICS  <- c("gc_content", "length", "expression")
+# Gene-level measured responses. Unlike expression they are correlated with
+# Gini in every region: the question is whether structure in that region goes
+# with stability / translation.
+F5_RESPONSES    <- c("halflife", "translation_efficiency")
+F5_GENE_LEVEL   <- c("expression", F5_RESPONSES)
 
 # Labels, all from the feature table.
 F5_METRIC_LABELS <- stats::setNames(
   c(format_metric_name(paste0(c(F5_METRICS, "gc_content", "length"), "_mrna")),
-    format_metric_name("expression")),
-  c(F5_METRICS, F5_SEQ_METRICS))
+    format_metric_name(c("expression", F5_RESPONSES))),
+  c(F5_METRICS, F5_SEQ_METRICS, F5_RESPONSES))
 F5_COMPARTMENT_LABELS <- stats::setNames(
   format_metric_name(paste0("gini_", F5_COMPARTMENTS, "_mrna")), F5_COMPARTMENTS)
 # Panel A axes: probing (Gini, per compartment) and prediction (MFE z).
@@ -84,16 +90,17 @@ f5_panel_a <- function(g, compartment = "cytoplasm", region = "mrna") {
   list(data = d, cor = correlation_with_ci(d$gini, d$mfe_z))
 }
 
-#' Panel B table: Gini vs every predicted metric, and vs C+G%, length and
-#' expression, per region and compartment. Expression is a property of the
-#' gene, so it is only correlated for the full mRNA.
+#' Panel B table: Gini vs every predicted metric, vs C+G%, length and
+#' expression, and vs half-life and translation efficiency, per region and
+#' compartment. Expression is a property of the gene, so it is only correlated
+#' for the full mRNA; the two responses are correlated in every region.
 f5_panel_b <- function(g) {
   rows <- list()
   for (comp in F5_COMPARTMENTS) for (r in F5_REGIONS)
-    for (m in c(F5_METRICS, F5_SEQ_METRICS)) {
+    for (m in c(F5_METRICS, F5_SEQ_METRICS, F5_RESPONSES)) {
       if (m == "expression" && r != "mrna") next
       gc <- paste0("gini_", comp, "_", r)
-      mc <- if (m == "expression") m else paste0(m, "_", r)
+      mc <- if (m %in% F5_GENE_LEVEL) m else paste0(m, "_", r)
       if (!all(c(gc, mc) %in% names(g))) next
       ct <- correlation_with_ci(g[[gc]], g[[mc]])
       rows[[length(rows) + 1]] <- data.frame(
@@ -149,14 +156,16 @@ f5_plot_a <- function(a, compartment = "cytoplasm", base_size = 16) {
 #' Heatmap of Spearman rho between Gini and each predicted metric (not
 #' sign-changed, so negative = both say "more structured"), then C+G%, length
 #' and expression in a second block below (expression: full mRNA only, other
-#' regions left blank): metrics down, regions across, one facet
-#' per compartment. * marks BH q < 0.05 across the whole table.
+#' regions left blank), then half-life and translation efficiency in a third:
+#' metrics down, regions across, one facet per compartment. * marks BH q < 0.05 across the whole table.
 f5_plot_b <- function(b, base_size = 15) {
   b$metric_f <- factor(F5_METRIC_LABELS[b$metric],
                        levels = rev(F5_METRIC_LABELS))
-  b$block_f  <- factor(ifelse(b$metric %in% F5_SEQ_METRICS, "Covariates",
-                              "Predicted structure"),
-                       levels = c("Predicted structure", "Covariates"))
+  b$block_f  <- factor(ifelse(b$metric %in% F5_RESPONSES, "Responses",
+                       ifelse(b$metric %in% F5_SEQ_METRICS, "Covariates",
+                              "Predicted structure")),
+                       levels = c("Predicted structure", "Covariates",
+                                  "Responses"))
   b$region_f <- factor(F5_REGION_LABELS[b$region], levels = F5_REGION_LABELS)
   b$comp_f   <- factor(F5_COMPARTMENT_LABELS[b$compartment],
                        levels = F5_COMPARTMENT_LABELS)
@@ -223,11 +232,12 @@ f5_run_report <- function(df, tab, pa, path) {
     "- Axes show the full data range (no cropping)",
     "- MFE z-score = (MFE - null median) / (1.4826 x MAD) over esl-shuffle nulls, i.e. a robust z-score; more negative = more structured (plotted as is)", "",
     "## Panel B", "",
-    sprintf("- **%d** Spearman correlations (6 predicted metrics, C+G%% and length x 4 regions x 2 compartments, plus expression for the full mRNA), n **%s** to **%s** each; BH-adjusted over all %d; **%d** at q < 0.05",
+    sprintf("- **%d** Spearman correlations (6 predicted metrics, C+G%%, length, half-life and translation efficiency x 4 regions x 2 compartments, plus expression for the full mRNA), n **%s** to **%s** each; BH-adjusted over all %d; **%d** at q < 0.05",
             nrow(b), fmt(min(b$n)), fmt(max(b$n)), nrow(b), sum(b$q.value < 0.05)),
     "- Not sign-changed: negative rho = probing and prediction agree (high Gini, low/negative MFE)",
     "- C+G% and length are the region's own (`gc_content_<region>`, `length_<region>`); length is not log-transformed (Spearman is rank-based)",
-    "- Expression (Xpresso median RPKM) is gene-level, so it is correlated for the full mRNA only; other regions are blank", "",
+    "- Expression (Xpresso median RPKM) is gene-level, so it is correlated for the full mRNA only; other regions are blank",
+    "- Half-life (`halflife`) and translation efficiency (`translation_efficiency`) are gene-level responses correlated with each region's Gini; n is lower for translation efficiency (about a quarter of genes lack it)", "",
     "## Provenance", "",
     "- `expression`: Xpresso label, median RPKM across 57 Roadmap epigenomes, linear scale (agarwal_features.csv; verified against the Xpresso authors' 57epigenomes.median_expr.txt). A cross-tissue level, not specific to the icSHAPE cell type", "")
   writeLines(lines, path)
@@ -250,8 +260,8 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
     plot_layout(widths = c(0.8, 1.5)) +
     plot_annotation(tag_levels = "A")
   f5_save(pa$plot, "A", 150, 130)
-  f5_save(pb,      "B", 260, 130)
-  f5_save(full,    "full", 280, 130)
+  f5_save(pb,      "B", 260, 165)
+  f5_save(full,    "full", 280, 160)
 
   write.csv(tab$a$data, file.path(OUTPUT_DIR, "tables", "figure5_A_points.csv"), row.names = FALSE)
   write.csv(tab$b, file.path(OUTPUT_DIR, "tables", "figure5_B_correlations.csv"), row.names = FALSE)
