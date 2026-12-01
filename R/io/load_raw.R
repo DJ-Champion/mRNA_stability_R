@@ -638,6 +638,30 @@ load_cai <- function(species) {
 }
 
 
+#' Load Alu content (mRNA_stability bin/repeats_on_transcripts.py, hg38 rmsk;
+#' see alu_summary.provenance.txt next to the file).
+#'
+#' The raw columns describe the 3' UTR (the script's --pair-region), plus
+#' n_alu_elsewhere for the 5' UTR and CDS, so the whole-mRNA count is their
+#' sum. An inverted pair is two Alus in opposite orientation in the 3' UTR,
+#' which can fold back into a long duplex; alu_pair_gap_3utr is the smallest
+#' gap (nt) between the two members of a pair, NA without a pair.
+load_alu <- function(species) {
+  df <- read_if_exists(species_path(species, "alu_summary.tsv"), na = c("", "NA"))
+  if (is.null(df)) return(NULL)
+  df |>
+    lowercase_names() |>
+    dplyr::transmute(
+      transcript_id,
+      alu_count_mrna          = n_alu + n_alu_elsewhere,
+      alu_count_3utr          = n_alu,
+      alu_frac_3utr           = alu_frac,
+      alu_inverted_pairs_3utr = n_opposite_pairs,
+      alu_pair_gap_3utr       = min_pair_gap
+    )
+}
+
+
 #' Load nucleotide translation efficiency features (whatever your upstream
 #' `nte` step produces). Expected columns: transcript_id plus nte_* columns.
 load_nte <- function(species) {

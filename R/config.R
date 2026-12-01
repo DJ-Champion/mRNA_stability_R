@@ -53,7 +53,10 @@ SPLITS_DIR <- file.path(DATA_ROOT, "splits")
 # v21: mfe_expected_* comes from RNAexpected::expected_mfe(model = "C"), refitted
 #      with 1/length weights (d 13.56 -> 9.32), so mfe_expected_* and
 #      mfe_delta_* change. The cache carries an "mfe_model" attribute.
-CACHE_VERSION <- 21L
+#
+# v22: Alu content from the hg38 RepeatMasker track (alu_count_mrna, alu_count_3utr,
+#      alu_frac_3utr, alu_inverted_pairs_3utr, alu_pair_gap_3utr; see load_alu()).
+CACHE_VERSION <- 22L
 
 
 # --- Region vocabulary -------------------------------------------------------
