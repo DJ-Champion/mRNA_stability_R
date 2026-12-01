@@ -8,6 +8,8 @@
 #   - larger axis titles and tick numbers
 #   - both axes tick every 0.1, with a major gridline at each tick (no minor)
 #   - square panel, both axes fixed at +/-0.6 (axis_limit = NULL to free them)
+#   - shaded p-value bands per axis at 1e-2 / 1e-10 / 1e-50 / 1e-100
+#     (p_tiers = NULL to drop them)
 #
 # The scatter function below is a copy of feature_response_scatter(); the
 # original file runs its plots when sourced, so it is not sourced here. See it
@@ -105,6 +107,14 @@ suppressPackageStartupMessages({
 #' @param axis_limit      Both axes run from -axis_limit to +axis_limit on a
 #'                       square panel (default 0.6). NULL = fit to the data,
 #'                       panel shape free.
+#' @param p_tiers         Raw p-value cutoffs for the significance bands
+#'                       (default 1e-2, 1e-10, 1e-50, 1e-100). Each tier is
+#'                       drawn per axis as the |rho| a correlation needs to
+#'                       reach that p, so bands are crosses, not circles.
+#'                       NULL = no bands.
+#' @param band_fill       Band colour (default "grey40").
+#' @param band_alpha      Opacity of one band layer (default 0.09); bands
+#'                       stack, so the centre is darkest.
 #' @param repel_args      Named list overriding ggrepel::geom_text_repel()
 #'                       settings (see `repel_defaults` in the body).
 #' @return list(plot, table). Table columns:
@@ -136,6 +146,9 @@ feature_response_scatter <- function(df,
                                      axis_text_size  = 14,
                                      axis_step       = 0.1,
                                      axis_limit      = 0.6,
+                                     p_tiers         = 10^-c(2, 10, 50, 100),
+                                     band_fill       = "grey40",
+                                     band_alpha      = 0.09,
                                      repel_args      = list()) {
 
   method   <- match.arg(method)
@@ -452,10 +465,96 @@ feature_response_scatter <- function(df,
   )
   repel_args_final <- utils::modifyList(repel_defaults, repel_args)
 
+  # --- Significance bands ----------------------------------------------------
+  # Each axis is tested on its own, so each p tier gives one |rho| cutoff per
+  # axis: a vertical band around x = 0 (response_x) and a horizontal band
+  # around y = 0 (response_y). The bands are drawn translucent and stacked,
+  # so the shade deepens towards the axes and is darkest in the centre, where
+  # neither response passes; the two p-values are never combined.
+  # Cutoff: invert the t approximation cor.test() uses (exact = FALSE) at the
+  # median n of that axis. n varies little between features, so the band edge
+  # moves by < 0.002 in rho.
+  bands <- NULL
+  if (length(p_tiers) > 0 && method == "kendall") {
+    warning("p_tiers: band cutoffs need the t approximation, not available ",
+            "for Kendall; bands not drawn")
+  } else if (length(p_tiers) > 0) {
+    p_tiers <- sort(p_tiers, decreasing = TRUE)   # weakest tier first
+    rho_cut <- function(n, p) {
+      t <- stats::qt(p / 2, df = n - 2, lower.tail = FALSE)
+      t / sqrt(n - 2 + t^2)
+    }
+    bands <- result |>
+      dplyr::group_by(species) |>
+      dplyr::summarise(n_x = stats::median(n_x), n_y = stats::median(n_y),
+                       .groups = "drop") |>
+      tidyr::crossing(tier = seq_along(p_tiers)) |>
+      dplyr::mutate(p     = p_tiers[tier],
+                    rho_x = rho_cut(n_x, p),
+                    rho_y = rho_cut(n_y, p))
+
+    band_rects <- dplyr::bind_rows(
+      bands |> dplyr::transmute(species, tier,
+                                xmin = -rho_x, xmax = rho_x,
+                                ymin = -Inf,   ymax = Inf),
+      bands |> dplyr::transmute(species, tier,
+                                xmin = -Inf,   xmax = Inf,
+                                ymin = -rho_y, ymax = rho_y)
+    )
+
+    # Legend: one key per region between tiers, from the centre outwards.
+    # The region inside tier k's cutoff but outside tier k-1's carries
+    # (K - k + 1) stacked layers; its key shows that cumulative shade,
+    # blended onto the panel background so it matches what is drawn.
+    sup <- function(e) chartr("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻",
+                              as.character(e))
+    p_lab <- function(p) {
+      e <- log10(p)
+      if (abs(e - round(e)) < 1e-9) paste0("10", sup(round(e))) else format(p)
+    }
+    K <- length(p_tiers)
+    tier_labels <- c(
+      paste0("p > ", p_lab(p_tiers[1])),
+      if (K > 1) vapply(2:K, function(k) {
+        paste0(p_lab(p_tiers[k]), " < p ≤ ", p_lab(p_tiers[k - 1]))
+      }, character(1)),
+      paste0("p ≤ ", p_lab(p_tiers[K]))
+    )
+    band_rects$tier_f <- factor(tier_labels[band_rects$tier],
+                                levels = tier_labels)
+
+    blend <- function(alpha) {
+      fg <- grDevices::col2rgb(band_fill) / 255
+      bg <- grDevices::col2rgb("grey95") / 255
+      mix <- alpha * fg + (1 - alpha) * bg
+      grDevices::rgb(mix[1], mix[2], mix[3])
+    }
+    key_fill <- vapply(c(K:1, 0), function(n_layers) {
+      blend(1 - (1 - band_alpha)^n_layers)
+    }, character(1))
+  }
+
   p <- ggplot2::ggplot(
     result,
     ggplot2::aes(x = correlation_x, y = correlation_y)
-  ) +
+  )
+
+  if (!is.null(bands)) {
+    p <- p +
+      ggplot2::geom_rect(
+        data = band_rects, inherit.aes = FALSE,
+        ggplot2::aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax,
+                     fill = tier_f),
+        alpha = band_alpha, colour = NA
+      ) +
+      ggplot2::scale_fill_manual(
+        values = stats::setNames(rep(band_fill, K + 1), tier_labels),
+        limits = tier_labels, drop = FALSE,
+        name   = "p-value (each axis)"
+      )
+  }
+
+  p <- p +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed",
                         colour = "grey50", linewidth = 0.4) +
     ggplot2::geom_vline(xintercept = 0, linetype = "dashed",
@@ -524,6 +623,14 @@ feature_response_scatter <- function(df,
                                      override.aes = list(size = 3))
     )
 
+  if (!is.null(bands)) {
+    p <- p + ggplot2::guides(
+      fill = ggplot2::guide_legend(order = 3,
+                                   override.aes = list(fill = key_fill,
+                                                       alpha = 1))
+    )
+  }
+
   if (has_species) {
     p <- p + ggplot2::facet_wrap(~ species)
   }
@@ -538,7 +645,9 @@ feature_response_scatter <- function(df,
       "distance_from_origin", "labelled", "display_label"
     )))
 
-  list(plot = p, table = table_out)
+  list(plot = p, table = table_out,
+       bands = if (is.null(bands)) NULL else
+         dplyr::select(bands, species, p, n_x, rho_x, n_y, rho_y))
 }
 
 
