@@ -165,7 +165,8 @@ build_dataset <- function(species, rebuild = FALSE,
     cai           = load_cai(species),
     nte           = load_nte(species),
     rnaplfold     = rnaplfold_df,
-    rnaup_avoid   = rnaup_avoidance_df
+    rnaup_avoid   = rnaup_avoidance_df,
+    alu           = load_alu(species)                             # 3' UTR Alu content, inverted pairs
   )
   
   halflife_df  <- load_halflife(species)
