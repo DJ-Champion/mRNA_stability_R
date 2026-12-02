@@ -1,10 +1,11 @@
 # =============================================================================
-# Feature × two-response correlation scatter — top 30% labelled
+# Feature × two-response correlation scatter — top 20% labelled
 # =============================================================================
 # Single-plot variant of feature_response_scatter.R (the "included" plot; here
 # halflife on x, TE on y). Differences from the original:
-#   - label_quantile 0.7: the top 30% of points by distance from origin are
-#     labelled (was 20%)
+#   - label_quantile 0.8: the top 20% of points by distance from origin are
+#     labelled. Was 30% (hence the file and output names) until all codons
+#     and amino acids were added, which took the plot to ~217 points
 #   - larger axis titles and tick numbers
 #   - both axes tick every 0.1, with a major gridline at each tick (no minor)
 #   - square panel, both axes fixed at +/-0.6 (axis_limit = NULL to free them)
@@ -21,7 +22,7 @@
 # Usage:
 #   source("R/load_all.R")
 #   source("analysis/correlations/feature_response_scatter_top30.R")
-#   out <- feature_response_scatter(build_dataset("human"), label_quantile = 0.7)
+#   out <- feature_response_scatter(build_dataset("human"), label_quantile = 0.8)
 # =============================================================================
 
 source("R/load_all.R")
@@ -752,7 +753,7 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
     # All codons and amino acids; stop-free length in the 5' UTR only
     regions        = list(stopfree = "5utr"),
     noise_filter   = 0,
-    label_quantile = 0.7,
+    label_quantile = 0.8,
     band_style     = "cross",
     # This plot only: "cdn.AUG%" instead of the table's "codon.AUG%"
     short_name_overrides = c(codon_freqs = "cdn.<x>%")
@@ -776,6 +777,6 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
             file.path(OUTPUT_DIR, "tables", paste0(base, ".csv")),
             row.names = FALSE)
 
-  message("\nFeature response scatter (top 30% labelled) complete: ",
+  message("\nFeature response scatter (top 20% labelled) complete: ",
           file.path(OUTPUT_DIR, "plots", base), ".{jpg,pdf}")
 }
