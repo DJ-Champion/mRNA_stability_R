@@ -112,6 +112,11 @@ suppressPackageStartupMessages({
 #'                       drawn per axis as the |rho| a correlation needs to
 #'                       reach that p, so bands are crosses, not circles.
 #'                       NULL = no bands.
+#' @param band_style      "cross" (default): per-axis bands, shaded where
+#'                       that axis has not reached the tier. "box": nested
+#'                       rectangles, shaded where neither axis has, i.e.
+#'                       banded by the stronger of the two p-values. Neither
+#'                       combines the p-values (that would give ellipses).
 #' @param band_fill       Band colour (default "grey40").
 #' @param band_alpha      Opacity of one band layer (default 0.09); bands
 #'                       stack, so the centre is darkest.
@@ -147,11 +152,13 @@ feature_response_scatter <- function(df,
                                      axis_step       = 0.1,
                                      axis_limit      = 0.6,
                                      p_tiers         = 10^-c(2, 10, 50, 100),
+                                     band_style      = c("cross", "box"),
                                      band_fill       = "grey40",
                                      band_alpha      = 0.09,
                                      repel_args      = list()) {
 
-  method   <- match.arg(method)
+  method     <- match.arg(method)
+  band_style <- match.arg(band_style)
   collapse <- match.arg(collapse)
   if (is.null(palette)) palette <- FEATURE_GROUP_COLOURS
   if (is.null(shapes))  shapes  <- REGION_SHAPES
@@ -493,14 +500,35 @@ feature_response_scatter <- function(df,
                     rho_x = rho_cut(n_x, p),
                     rho_y = rho_cut(n_y, p))
 
-    band_rects <- dplyr::bind_rows(
+    band_rects <- if (band_style == "cross") {
+      # Shaded where that axis has not reached the tier
+      dplyr::bind_rows(
+        bands |> dplyr::transmute(species, tier,
+                                  xmin = -rho_x, xmax = rho_x,
+                                  ymin = -Inf,   ymax = Inf),
+        bands |> dplyr::transmute(species, tier,
+                                  xmin = -Inf,   xmax = Inf,
+                                  ymin = -rho_y, ymax = rho_y)
+      )
+    } else {
+      # Shaded where neither axis has reached the tier: outside the box,
+      # the stronger of the two p-values is at or below it
       bands |> dplyr::transmute(species, tier,
                                 xmin = -rho_x, xmax = rho_x,
-                                ymin = -Inf,   ymax = Inf),
-      bands |> dplyr::transmute(species, tier,
-                                xmin = -Inf,   xmax = Inf,
                                 ymin = -rho_y, ymax = rho_y)
-    )
+    }
+    band_title <- if (band_style == "cross") {
+      "p-value (each axis)"
+    } else {
+      # Short response names keep the legend narrow; the feature table has
+      # no short form for TE
+      short_resp <- function(r) {
+        abbrev <- c(halflife = "half-life", translation_efficiency = "TE")
+        if (r %in% names(abbrev)) abbrev[[r]] else formatter(r)
+      }
+      sprintf("Smaller p (%s or %s)", short_resp(response_x),
+              short_resp(response_y))
+    }
 
     # Legend: one key per region between tiers, from the centre outwards.
     # The region inside tier k's cutoff but outside tier k-1's carries
@@ -550,7 +578,7 @@ feature_response_scatter <- function(df,
       ggplot2::scale_fill_manual(
         values = stats::setNames(rep(band_fill, K + 1), tier_labels),
         limits = tier_labels, drop = FALSE,
-        name   = "p-value (each axis)"
+        name   = band_title
       )
   }
 
