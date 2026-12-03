@@ -1,46 +1,37 @@
 # =============================================================================
-# Feature × two-response correlation scatter — top 30% labelled
+# Feature x two-response correlation scatter: half-life vs TE (main version)
 # =============================================================================
-# Single-plot variant of feature_response_scatter.R (the "included" plot; here
-# halflife on x, TE on y). Differences from the original:
-#   - label_quantile 0.7: the top 30% of points by distance from origin are
-#     labelled (was 20%)
-#   - larger axis titles and tick numbers
-#   - both axes tick every 0.1, with a major gridline at each tick (no minor)
+# THE feature-correlation scatter. Each point is a feature in one region,
+# placed by its correlation with half-life (x) and translation efficiency (y).
+# It replaces feature_response_scatter.R and its plots (te_vs_halflife
+# "included" / top_3 / top_1, and the earlier halflife_vs_te_top30); that file
+# is deleted and feature_response_scatter() now lives only here.
 #
-# The scatter function below is a copy of feature_response_scatter(); the
-# original file runs its plots when sourced, so it is not sourced here. See it
-# for full parameter documentation.
+# Main plot (runner below), output feature_response_scatter_halflife_vs_te.*:
+#   - core features, with all codons and amino acids; stop-free length in the
+#     5' UTR only; codons labelled "cdn.<x>%" on this plot only
+#     (short_name_overrides; the feature table keeps "codon.<x>%")
+#   - top 20% of points by distance from origin labelled
+#   - square panel, both axes fixed at +/-0.6, ticks every 0.1
+#   - per-axis p-value bands at 1e-2 / 1e-25 / 1e-100 / 1e-250 (cross style;
+#     band_style = "box" bands by the smaller p instead)
+#   - codon and amino-acid points drawn first (underneath), points at alpha 0.7
 #
-# Usage:
-#   source("R/load_all.R")
-#   source("analysis/correlations/feature_response_scatter_top30.R")
-#   out <- feature_response_scatter(build_dataset("human"), label_quantile = 0.7)
-# =============================================================================
-
-source("R/load_all.R")
-#   source("analysis/correlations/feature_response_scatter.R")
-#   df  <- build_dataset("human")
+# Quadrant tables: analysis/correlations/quadrant_export.R.
 #
-#   # Default: TE vs halflife, all features, per-column granularity
-#   out <- feature_response_scatter(df)
-#   print(out$plot)
+# Sourcing this file at top level runs the runner. To get the function only:
+#   e <- new.env(); sys.source("analysis/correlations/feature_response_scatter_halflife_vs_te.R", envir = e)
+#   out <- e$feature_response_scatter(build_dataset("human"))
 #
-#   # Cleaner: collapse to one point per (group, region), filter noise:
-#   out <- feature_response_scatter(
-#     df, collapse = "region", noise_filter = 0.1
-#   )
-#
-#   # Restrict to structure features only:
-#   out <- feature_response_scatter(df, include = "structure")
-#
+# Other uses of the function:
+#   # One point per (group, region), noise filtered:
+#   feature_response_scatter(df, collapse = "region", noise_filter = 0.1)
+#   # Structure features only:
+#   feature_response_scatter(df, include = "structure")
 #   # Saluki diagnostic: which features explain Saluki's residuals?
-#   out <- feature_response_scatter(
-#     df,
-#     response_x = "saluki_prediction",
-#     response_y = "prediction_difference",
-#     exclude_columns = c("^halflife$")
-#   )
+#   feature_response_scatter(df, response_x = "saluki_prediction",
+#                            response_y = "prediction_difference",
+#                            exclude_columns = c("^halflife$"))
 # =============================================================================
 
 source("R/load_all.R")
@@ -101,6 +92,35 @@ suppressPackageStartupMessages({
 #' @param axis_text_size  Axis tick-number font size.
 #' @param axis_step       Spacing of tick labels and major gridlines on both
 #'                       axes (default 0.1).
+#' @param axis_limit      Both axes run from -axis_limit to +axis_limit on a
+#'                       square panel (default 0.6). NULL = fit to the data,
+#'                       panel shape free.
+#' @param short_name_overrides Named character, feature id -> short-name
+#'                       template, overriding the table's Display Short name
+#'                       for this plot only (point labels and legend), e.g.
+#'                       c(codon_freqs = "cdn.<x>%"). `<x>` stands for the
+#'                       member token, as in the table. NULL = table names.
+#' @param p_tiers         Raw p-value cutoffs for the significance bands
+#'                       (default 1e-2, 1e-25, 1e-100, 1e-250: band edges
+#'                       near |rho| 0.025, 0.1, 0.2, 0.3 for half-life at
+#'                       n ~ 12,000). Doubles bottom out near 1e-308, so
+#'                       tiers much past 1e-300 cannot be drawn. Each tier is
+#'                       drawn per axis as the |rho| a correlation needs to
+#'                       reach that p, so bands are crosses, not circles.
+#'                       NULL = no bands.
+#' @param band_style      "cross" (default): per-axis bands, shaded where
+#'                       that axis has not reached the tier. "box": nested
+#'                       rectangles, shaded where neither axis has, i.e.
+#'                       banded by the stronger of the two p-values. Neither
+#'                       combines the p-values (that would give ellipses).
+#' @param band_fill       Band colour (default "grey40").
+#' @param band_alpha      Opacity of one band layer (default 0.09); bands
+#'                       stack, so the centre is darkest.
+#' @param point_alpha     Point opacity (default 0.7).
+#' @param underneath_groups Feature ids whose points are drawn first, under
+#'                       everything else (default codons and amino acids,
+#'                       84 points that would otherwise cover the rest).
+#'                       NULL = data order.
 #' @param repel_args      Named list overriding ggrepel::geom_text_repel()
 #'                       settings (see `repel_defaults` in the body).
 #' @return list(plot, table). Table columns:
@@ -131,9 +151,19 @@ feature_response_scatter <- function(df,
                                      axis_title_size = 16,
                                      axis_text_size  = 14,
                                      axis_step       = 0.1,
+                                     axis_limit      = 0.6,
+                                     p_tiers         = 10^-c(2, 25, 100, 250),
+                                     short_name_overrides = NULL,
+                                     band_style      = c("cross", "box"),
+                                     band_fill       = "grey40",
+                                     band_alpha      = 0.09,
+                                     point_alpha     = 0.7,
+                                     underneath_groups = c("codon_freqs",
+                                                           "aa_freqs"),
                                      repel_args      = list()) {
 
-  method   <- match.arg(method)
+  method     <- match.arg(method)
+  band_style <- match.arg(band_style)
   collapse <- match.arg(collapse)
   if (is.null(palette)) palette <- FEATURE_GROUP_COLOURS
   if (is.null(shapes))  shapes  <- REGION_SHAPES
@@ -364,9 +394,53 @@ feature_response_scatter <- function(df,
                  paste0(" — ", format_col_name(region)))
         ),
         TRUE                 ~ format_metric_name(variable)
-      ),
-      label_text = ifelse(labelled, display_label, NA_character_)
+      )
     )
+
+  # --- Plot-only short-name overrides ---------------------------------------
+  # The feature table stays the source of truth; an override renames a
+  # feature on this plot only, and is passed explicitly by the caller so the
+  # change is recorded where the plot is made. A point label is rewritten
+  # only if it matches the table's template for that feature (with <x> as a
+  # wildcard), so labels built some other way are left alone.
+  short_names <- FEATURE_SHORT_NAMES
+  if (length(short_name_overrides) > 0) {
+    unknown <- setdiff(names(short_name_overrides), names(FEATURE_SHORT_NAMES))
+    if (length(unknown) > 0) {
+      stop("short_name_overrides: unknown feature id(s): ",
+           paste(unknown, collapse = ", "))
+    }
+    rx_escape <- function(s) gsub("([][{}()^$.|*+?\\\\])", "\\\\\\1", s)
+    for (g in names(short_name_overrides)) {
+      old_tpl <- FEATURE_SHORT_NAMES[[g]]
+      new_tpl <- short_name_overrides[[g]]
+      rows    <- result$group == g
+      if (grepl("<x>", old_tpl, fixed = TRUE)) {
+        parts   <- strsplit(old_tpl, "<x>", fixed = TRUE)[[1]]
+        pattern <- paste0("^", rx_escape(parts[1]), "(.+)",
+                          rx_escape(if (length(parts) > 1) parts[2] else ""),
+                          "$")
+        repl    <- gsub("<x>", "\\\\1", gsub("\\\\", "\\\\\\\\", new_tpl))
+        # Codon / aa labels are built in format_single_name(), not read from
+        # the table; if the two ever drift apart, say so rather than leave
+        # the old names silently in place.
+        matched <- grepl(pattern, result$display_label[rows])
+        if (any(rows) && !all(matched)) {
+          warning("short_name_overrides: ", sum(!matched), " ", g,
+                  " label(s) do not match the table template '", old_tpl,
+                  "' and were left unchanged")
+        }
+        result$display_label[rows] <- sub(pattern, repl,
+                                          result$display_label[rows])
+      } else {
+        result$display_label[rows & result$display_label == old_tpl] <- new_tpl
+      }
+    }
+    short_names[names(short_name_overrides)] <- short_name_overrides
+  }
+
+  result <- result |>
+    dplyr::mutate(label_text = ifelse(labelled, display_label, NA_character_))
 
   # --- Build the plot ------------------------------------------------------
   # Colour aesthetic is group; legend label reuses the same per-element
@@ -376,11 +450,19 @@ feature_response_scatter <- function(df,
   # Placeholders in a short name (nt.<x>%) are stripped: the legend names the
   # feature, not one of its members.
   legend_labeller <- function(g) {
-    short <- gsub("\\.?<[^>]*>", "", FEATURE_SHORT_NAMES[g])
-    ifelse(g %in% names(FEATURE_SHORT_NAMES), short, group_label(g))
+    short <- gsub("\\.?<[^>]*>", "", short_names[g])
+    ifelse(g %in% names(short_names), short, group_label(g))
   }
 
   # Make the categorical axes factors so legend ordering is consistent
+  # Draw order: ggplot draws points in row order, so the many small-effect
+  # codon / amino-acid points go first and sit underneath the rest
+  # (the returned table keeps its original order)
+  result$.row <- seq_len(nrow(result))
+  if (length(underneath_groups) > 0) {
+    result <- result[order(!(result$group %in% underneath_groups)), ]
+  }
+
   group_order <- intersect(names(palette), unique(result$group))
   result$group_f <- factor(result$group, levels = group_order)
   shape_order <- intersect(names(shapes), unique(result$region))
@@ -411,11 +493,25 @@ feature_response_scatter <- function(df,
                      sprintf("top %d%% labelled",
                              round((1 - label_quantile) * 100)))
 
-  # Ticks every `axis_step` on both axes, covering the data range
+  # Fixed symmetric axes: warn rather than silently clip a point
+  if (!is.null(axis_limit)) {
+    out_of_range <- abs(result$correlation_x) > axis_limit |
+                    abs(result$correlation_y) > axis_limit
+    if (any(out_of_range)) {
+      warning(sum(out_of_range), " point(s) fall outside +/-", axis_limit,
+              ": ", paste(result$variable[out_of_range], collapse = ", "))
+    }
+  }
+
+  # Ticks every `axis_step` on both axes, covering the data range (or the
+  # fixed limits)
   tick_seq <- function(v) {
-    seq(floor(min(v, 0) / axis_step + 1e-9) * axis_step,
-        ceiling(max(v, 0) / axis_step - 1e-9) * axis_step,
-        by = axis_step)
+    if (!is.null(axis_limit)) v <- c(-axis_limit, axis_limit)
+    # round(): -6 * 0.1 is -0.6000000000000001, which falls just outside
+    # the -0.6 limit and drops the end tick
+    round(seq(floor(min(v, 0) / axis_step + 1e-9) * axis_step,
+              ceiling(max(v, 0) / axis_step - 1e-9) * axis_step,
+              by = axis_step), 10)
   }
   fmt_tick <- function(x) sprintf("%.1f", round(x, 10))
 
@@ -433,17 +529,123 @@ feature_response_scatter <- function(df,
   )
   repel_args_final <- utils::modifyList(repel_defaults, repel_args)
 
+  # --- Significance bands ----------------------------------------------------
+  # Each axis is tested on its own, so each p tier gives one |rho| cutoff per
+  # axis: a vertical band around x = 0 (response_x) and a horizontal band
+  # around y = 0 (response_y). The bands are drawn translucent and stacked,
+  # so the shade deepens towards the axes and is darkest in the centre, where
+  # neither response passes; the two p-values are never combined.
+  # Cutoff: invert the t approximation cor.test() uses (exact = FALSE) at the
+  # median n of that axis. n varies little between features, so the band edge
+  # moves by < 0.002 in rho.
+  bands <- NULL
+  if (length(p_tiers) > 0 && method == "kendall") {
+    warning("p_tiers: band cutoffs need the t approximation, not available ",
+            "for Kendall; bands not drawn")
+  } else if (length(p_tiers) > 0) {
+    p_tiers <- sort(p_tiers, decreasing = TRUE)   # weakest tier first
+    rho_cut <- function(n, p) {
+      t <- stats::qt(p / 2, df = n - 2, lower.tail = FALSE)
+      t / sqrt(n - 2 + t^2)
+    }
+    bands <- result |>
+      dplyr::group_by(species) |>
+      dplyr::summarise(n_x = stats::median(n_x), n_y = stats::median(n_y),
+                       .groups = "drop") |>
+      tidyr::crossing(tier = seq_along(p_tiers)) |>
+      dplyr::mutate(p     = p_tiers[tier],
+                    rho_x = rho_cut(n_x, p),
+                    rho_y = rho_cut(n_y, p))
+
+    band_rects <- if (band_style == "cross") {
+      # Shaded where that axis has not reached the tier
+      dplyr::bind_rows(
+        bands |> dplyr::transmute(species, tier,
+                                  xmin = -rho_x, xmax = rho_x,
+                                  ymin = -Inf,   ymax = Inf),
+        bands |> dplyr::transmute(species, tier,
+                                  xmin = -Inf,   xmax = Inf,
+                                  ymin = -rho_y, ymax = rho_y)
+      )
+    } else {
+      # Shaded where neither axis has reached the tier: outside the box,
+      # the stronger of the two p-values is at or below it
+      bands |> dplyr::transmute(species, tier,
+                                xmin = -rho_x, xmax = rho_x,
+                                ymin = -rho_y, ymax = rho_y)
+    }
+    band_title <- if (band_style == "cross") {
+      "p-value (each axis)"
+    } else {
+      # Short response names keep the legend narrow; the feature table has
+      # no short form for TE
+      short_resp <- function(r) {
+        abbrev <- c(halflife = "half-life", translation_efficiency = "TE")
+        if (r %in% names(abbrev)) abbrev[[r]] else formatter(r)
+      }
+      sprintf("Smaller p (%s or %s)", short_resp(response_x),
+              short_resp(response_y))
+    }
+
+    # Legend: one key per region between tiers, from the centre outwards.
+    # The region inside tier k's cutoff but outside tier k-1's carries
+    # (K - k + 1) stacked layers; its key shows that cumulative shade,
+    # blended onto the panel background so it matches what is drawn.
+    # Keys name only each region's upper bound ("p <= 1e-25" rather than
+    # "1e-100 < p <= 1e-25"): shorter, and the shading order gives the rest.
+    sup <- function(e) chartr("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻",
+                              as.character(e))
+    p_lab <- function(p) {
+      e <- log10(p)
+      if (abs(e - round(e)) < 1e-9) paste0("10", sup(round(e))) else format(p)
+    }
+    K <- length(p_tiers)
+    tier_labels <- c(
+      paste0("p > ", p_lab(p_tiers[1])),
+      vapply(p_tiers, function(t) paste0("p ≤ ", p_lab(t)), character(1))
+    )
+    band_rects$tier_f <- factor(tier_labels[band_rects$tier],
+                                levels = tier_labels)
+
+    blend <- function(alpha) {
+      fg <- grDevices::col2rgb(band_fill) / 255
+      bg <- grDevices::col2rgb("grey95") / 255
+      mix <- alpha * fg + (1 - alpha) * bg
+      grDevices::rgb(mix[1], mix[2], mix[3])
+    }
+    key_fill <- vapply(c(K:1, 0), function(n_layers) {
+      blend(1 - (1 - band_alpha)^n_layers)
+    }, character(1))
+  }
+
   p <- ggplot2::ggplot(
     result,
     ggplot2::aes(x = correlation_x, y = correlation_y)
-  ) +
+  )
+
+  if (!is.null(bands)) {
+    p <- p +
+      ggplot2::geom_rect(
+        data = band_rects, inherit.aes = FALSE,
+        ggplot2::aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax,
+                     fill = tier_f),
+        alpha = band_alpha, colour = NA
+      ) +
+      ggplot2::scale_fill_manual(
+        values = stats::setNames(rep(band_fill, K + 1), tier_labels),
+        limits = tier_labels, drop = FALSE,
+        name   = band_title
+      )
+  }
+
+  p <- p +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed",
                         colour = "grey50", linewidth = 0.4) +
     ggplot2::geom_vline(xintercept = 0, linetype = "dashed",
                         colour = "grey50", linewidth = 0.4) +
     ggplot2::geom_point(
       ggplot2::aes(colour = group_f, shape = region_f),
-      size = 3, alpha = 0.85, stroke = 0.7
+      size = 3, alpha = point_alpha, stroke = 0.7
     ) +
     do.call(ggrepel::geom_text_repel, c(
       list(mapping = ggplot2::aes(label = label_text, colour = group_f)),
@@ -467,7 +669,15 @@ feature_response_scatter <- function(df,
                                 labels = fmt_tick) +
     ggplot2::scale_y_continuous(breaks = tick_seq(result$correlation_y),
                                 labels = fmt_tick) +
-    ggplot2::coord_cartesian(clip = "off") +
+    (if (is.null(axis_limit)) {
+      ggplot2::coord_cartesian(clip = "off")
+    } else {
+      # Square panel, exactly +/- axis_limit on both axes (no padding)
+      ggplot2::coord_fixed(ratio = 1,
+                           xlim = c(-axis_limit, axis_limit),
+                           ylim = c(-axis_limit, axis_limit),
+                           expand = FALSE, clip = "off")
+    }) +
     ggplot2::labs(
       title    = title,
       #subtitle = paste(subtitle_bits, collapse = " · "),
@@ -497,12 +707,21 @@ feature_response_scatter <- function(df,
                                      override.aes = list(size = 3))
     )
 
+  if (!is.null(bands)) {
+    p <- p + ggplot2::guides(
+      fill = ggplot2::guide_legend(order = 3,
+                                   override.aes = list(fill = key_fill,
+                                                       alpha = 1))
+    )
+  }
+
   if (has_species) {
     p <- p + ggplot2::facet_wrap(~ species)
   }
 
   # --- R9: return table without the plot-only helper columns -------------
   table_out <- result |>
+    dplyr::arrange(.row) |>
     dplyr::select(dplyr::any_of(c(
       "species", "variable", "group", "supergroup", "region",
       "n_variables", "representative",
@@ -511,7 +730,9 @@ feature_response_scatter <- function(df,
       "distance_from_origin", "labelled", "display_label"
     )))
 
-  list(plot = p, table = table_out)
+  list(plot = p, table = table_out,
+       bands = if (is.null(bands)) NULL else
+         dplyr::select(bands, species, p, n_x, rho_x, n_y, rho_y))
 }
 
 
@@ -530,15 +751,20 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
 
   out <- feature_response_scatter(
     df,
-    top_n          = list(codon_freqs = 2, aa_freqs = 2),
-    regions        = list(stopfree = "mrna"),  # stop-free: mRNA only
+    # All codons and amino acids; stop-free length in the 5' UTR only
+    regions        = list(stopfree = "5utr"),
     noise_filter   = 0,
-    label_quantile = 0.7
+    label_quantile = 0.8,
+    band_style     = "cross",
+    # This plot only: "cdn.AUG%" instead of the table's "codon.AUG%"
+    short_name_overrides = c(codon_freqs = "cdn.<x>%")
   )
 
-  print(out$plot)
+  # Interactive only: under Rscript, print() writes Rplots.pdf on the
+  # default pdf device, which cannot draw the superscripts or Δ
+  if (interactive()) print(out$plot)
 
-  base <- "feature_response_scatter_halflife_vs_te_top30"
+  base <- "feature_response_scatter_halflife_vs_te"
   ggplot2::ggsave(
     file.path(OUTPUT_DIR, "plots", paste0(base, ".jpg")),
     plot = out$plot, width = 300, height = 220, units = "mm", dpi = 300
@@ -552,6 +778,6 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
             file.path(OUTPUT_DIR, "tables", paste0(base, ".csv")),
             row.names = FALSE)
 
-  message("\nFeature response scatter (top 30% labelled) complete: ",
+  message("\nFeature response scatter (half-life vs TE) complete: ",
           file.path(OUTPUT_DIR, "plots", base), ".{jpg,pdf}")
 }

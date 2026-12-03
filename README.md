@@ -75,7 +75,7 @@ RNAstab/
 │   │   ├── halflife_correlation.R      # correlate_with_response() + plot
 │   │   ├── top_correlations.R          # top_n_response_correlations()
 │   │   ├── feature_correlation_dotplot.R
-│   │   ├── feature_response_scatter.R
+│   │   ├── feature_response_scatter_halflife_vs_te.R  # main feature scatter (half-life x TE)
 │   │   ├── feature_response_hex_panels.R
 │   │   ├── feature_feature_correlation_table.R
 │   │   ├── correlation_heatmap_workflow.R

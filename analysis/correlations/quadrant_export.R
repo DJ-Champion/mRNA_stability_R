@@ -14,19 +14,21 @@
 #
 # Usage:
 #   source("R/load_all.R")
-#   source("analysis/correlations/feature_response_scatter.R")
+#   e <- new.env()   # function only; sourcing the file would run its plot
+#   sys.source("analysis/correlations/feature_response_scatter_halflife_vs_te.R",
+#              envir = e)
 #   source("analysis/correlations/quadrant_export.R")
 #
 #   df  <- build_dataset("human")
-#   out <- feature_response_scatter(df)
-#   write_quadrant_tables(out$table, prefix = "te_vs_halflife")
+#   out <- e$feature_response_scatter(df)   # x = half-life, y = TE
+#   write_quadrant_tables(out$table, prefix = "halflife_vs_te")
 #
 #   # Significance-filtered (BH q < 0.05 on BOTH axes):
-#   write_quadrant_tables(out$table, prefix = "te_vs_halflife_sig",
+#   write_quadrant_tables(out$table, prefix = "halflife_vs_te_sig",
 #                         q_threshold = 0.05, sig_mode = "both")
 #
 #   # Single-axis significance, more permissive q:
-#   write_quadrant_tables(out$table, prefix = "te_vs_halflife_any",
+#   write_quadrant_tables(out$table, prefix = "halflife_vs_te_any",
 #                         q_threshold = 0.10, sig_mode = "any")
 # =============================================================================
 
@@ -170,23 +172,28 @@ write_quadrant_tables <- function(table,
 
 if (sys.nframe() == 0 || identical(environment(), globalenv())) {
 
-  # Lazy-load the scatter so quadrant_export.R can stand alone if needed
+  # Load the scatter function only: sys.source() into its own environment,
+  # because sourcing the file at top level would also run its plot
   if (!exists("feature_response_scatter", mode = "function")) {
-    source("analysis/correlations/feature_response_scatter.R")
+    scatter_env <- new.env()
+    sys.source("analysis/correlations/feature_response_scatter_halflife_vs_te.R",
+               envir = scatter_env)
+    feature_response_scatter <- scatter_env$feature_response_scatter
   }
 
+  # Same feature selection as the main scatter (x = half-life, y = TE)
   df  <- build_dataset("human")
-  out <- feature_response_scatter(df)
+  out <- feature_response_scatter(df, regions = list(stopfree = "5utr"))
 
   message("\nAll features:")
-  write_quadrant_tables(out$table, prefix = "te_vs_halflife")
+  write_quadrant_tables(out$table, prefix = "halflife_vs_te")
 
   message("\nSignificant on both axes (q < 0.05):")
-  write_quadrant_tables(out$table, prefix = "te_vs_halflife_sig_both",
+  write_quadrant_tables(out$table, prefix = "halflife_vs_te_sig_both",
                         q_threshold = 0.05, sig_mode = "both")
 
   message("\nSignificant on either axis (q < 0.10):")
-  write_quadrant_tables(out$table, prefix = "te_vs_halflife_sig_any",
+  write_quadrant_tables(out$table, prefix = "halflife_vs_te_sig_any",
                         q_threshold = 0.10, sig_mode = "any")
 
   message("\nQuadrant exports complete. See: ",

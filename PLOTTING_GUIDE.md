@@ -187,8 +187,7 @@ follow. What remains on each is styling only, listed in 7.2.
 | `correlations/feature_correlation_bands.R` | minimal / 18 | 22 | JPG 300 + PDF | large base for its width |
 | `correlations/feature_correlation_dotplot.R` | bw / 18 | 22 | JPG 300 + PDF | large base |
 | `correlations/feature_correlation_ranked.R` | bw / 18 | 22 | JPG 300 + PDF | large base |
-| `correlations/feature_response_scatter.R` | bw / 11 | 14 | JPG 300 + PDF | ok |
-| `correlations/feature_response_scatter_top30.R` | bw / 11 | 14 | JPG + PDF, 300×220 mm | wider than any print target |
+| `correlations/feature_response_scatter_halflife_vs_te.R` | bw / 11 | 14 | JPG 300 + PDF, 300×220 mm | wider than any print target |
 | `correlations/feature_response_hex_panels.R` | bw / 11 | 14 | JPG only | density legend "count" |
 | `correlations/group_panel_sweep.R` | bw / 11 | 14 | JPG only | density legend "count" |
 | `correlations/scatter_plot.R` | bw / 11, text 16–19 | 19, centred | (caller) | lm `#4B0082`, loess `#FF4500` (off-palette) |
