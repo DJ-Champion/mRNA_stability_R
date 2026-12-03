@@ -784,6 +784,7 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
     # All codons and amino acids; stop-free length in the 5' UTR only
     regions        = list(stopfree = "5utr"),
     noise_filter   = 0,
+    top_n = list(codon_freqs = 10),
     # Label points with p <= 1e-100 on either axis: matches a band tier, so
     # every point outside the 1e-100 band on at least one axis is labelled
     label_p        = 1e-100,
