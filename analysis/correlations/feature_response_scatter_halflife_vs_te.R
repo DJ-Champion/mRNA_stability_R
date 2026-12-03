@@ -522,10 +522,10 @@ feature_response_scatter <- function(df,
   repel_defaults <- list(
     size = 4, max.overlaps = Inf,
     box.padding = 0.5, point.padding = 0.2,
-    force = 1, force_pull = 0.15,
+    force = 1, force_pull = 0.1,
     max.iter = 50000, max.time = 10,
     min.segment.length = 0, segment.size = 0.3, segment.alpha = 0.6,
-    seed = 2, show.legend = FALSE, na.rm = TRUE
+    seed = 3, show.legend = FALSE, na.rm = TRUE
   )
   repel_args_final <- utils::modifyList(repel_defaults, repel_args)
 
@@ -754,7 +754,7 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
     # All codons and amino acids; stop-free length in the 5' UTR only
     regions        = list(stopfree = "5utr"),
     noise_filter   = 0,
-    label_quantile = 0.8,
+    label_quantile = 0.86,
     band_style     = "cross",
     # This plot only: "cdn.AUG%" instead of the table's "codon.AUG%"
     short_name_overrides = c(codon_freqs = "cdn.<x>%")

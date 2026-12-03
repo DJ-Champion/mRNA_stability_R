@@ -226,8 +226,8 @@ f6_plot_a <- function(dist, summ, background = NULL, base_size = 14,
                        expand = expansion(mult = c(0.06, 0.04))) +
     scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
     labs(
-      title = "Native z-scores vs per-transcript shuffle distributions",
-      x = "z-score",
+      title = "Ultrafolder" ~ italic("z") ~ "-scores (native & shuffled)",
+      x = "Robust" ~ italic("z") ~ "-score",
       y = "frequency") +
     theme_bw(base_size = base_size) +
     theme(panel.grid = element_blank(),
