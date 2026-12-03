@@ -11,7 +11,8 @@
 #   - core features, with all codons and amino acids; stop-free length in the
 #     5' UTR only; codons labelled "cdn.<x>%" on this plot only
 #     (short_name_overrides; the feature table keeps "codon.<x>%")
-#   - top 20% of points by distance from origin labelled
+#   - points with p <= 1e-100 on either axis labelled (label_p; label_quantile
+#     labels a top fraction by distance instead)
 #   - square panel, both axes fixed at +/-0.6, ticks every 0.1
 #   - per-axis p-value bands at 1e-2 / 1e-25 / 1e-100 / 1e-250 (cross style;
 #     band_style = "box" bands by the smaller p instead)
@@ -78,6 +79,14 @@ suppressPackageStartupMessages({
 #'                       this. 0 (default) = no filter. Try 0.1 to declutter.
 #' @param label_quantile Numeric in [0, 1]. Label the top (1 - q) fraction by
 #'                       distance from origin. Default 0.9 = label top 10%.
+#'                       Ignored when `label_p` is set.
+#' @param label_p        Numeric in (0, 1] or NULL (default). When set, label
+#'                       every point whose raw p-value reaches this on either
+#'                       axis (min(p_x, p_y) <= label_p), instead of using
+#'                       label_quantile. Same raw p as the bands, so with
+#'                       label_p equal to a band tier, the labelled points
+#'                       are those outside that tier's band on at least one
+#'                       axis. Per-column only (collapse = "none").
 #' @param exclude_columns Regex patterns of columns to drop. Default = R10
 #'                       derived-prediction set, unless response_x or
 #'                       response_y is one of them (in which case it's
@@ -142,6 +151,7 @@ feature_response_scatter <- function(df,
                                      top_n          = NULL,
                                      noise_filter   = 0,
                                      label_quantile = 0.9,
+                                     label_p        = NULL,
                                      exclude_columns = c("^saluki_prediction$",
                                                          "^prediction_difference$"),
                                      min_n          = 30,
@@ -179,6 +189,16 @@ feature_response_scatter <- function(df,
   }
   if (label_quantile < 0 || label_quantile >= 1) {
     stop("label_quantile must be in [0, 1)")
+  }
+  if (!is.null(label_p)) {
+    if (!is.numeric(label_p) || length(label_p) != 1 ||
+        label_p <= 0 || label_p > 1) {
+      stop("label_p must be a single number in (0, 1], or NULL")
+    }
+    if (collapse != "none") {
+      stop("label_p needs per-column p-values; use label_quantile with ",
+           "collapse = \"", collapse, "\"")
+    }
   }
   if (!is.null(max_features) && (!is.numeric(max_features) ||
                                  length(max_features) != 1 ||
@@ -359,17 +379,23 @@ feature_response_scatter <- function(df,
     stop("All points filtered out — max_features too restrictive?")
   }
 
-  # --- Label selection by quantile ----------------------------------------
-  # Per species: threshold at the requested quantile of distance.
-  result <- result |>
-    dplyr::group_by(species) |>
-    dplyr::mutate(
-      .thr     = stats::quantile(distance_from_origin,
-                                 probs = label_quantile, na.rm = TRUE),
-      labelled = distance_from_origin >= .thr
-    ) |>
-    dplyr::ungroup() |>
-    dplyr::select(-.thr)
+  # --- Label selection -----------------------------------------------------
+  # By p-value: label anything significant at label_p on either axis.
+  # Otherwise, per species, threshold at the requested quantile of distance.
+  if (!is.null(label_p)) {
+    result <- result |>
+      dplyr::mutate(labelled = pmin(p_value_x, p_value_y) <= label_p)
+  } else {
+    result <- result |>
+      dplyr::group_by(species) |>
+      dplyr::mutate(
+        .thr     = stats::quantile(distance_from_origin,
+                                   probs = label_quantile, na.rm = TRUE),
+        labelled = distance_from_origin >= .thr
+      ) |>
+      dplyr::ungroup() |>
+      dplyr::select(-.thr)
+  }
 
   # --- Display labels (R4) -------------------------------------------------
   # group_label() dispatches per element: selection keys (feature / group /
@@ -490,8 +516,12 @@ feature_response_scatter <- function(df,
                        sprintf("top %d per group", as.integer(max_features)))
   }
   subtitle_bits <- c(subtitle_bits,
-                     sprintf("top %d%% labelled",
-                             round((1 - label_quantile) * 100)))
+                     if (!is.null(label_p)) {
+                       sprintf("labelled: p <= %.0e on either axis", label_p)
+                     } else {
+                       sprintf("top %d%% labelled",
+                               round((1 - label_quantile) * 100))
+                     })
 
   # Fixed symmetric axes: warn rather than silently clip a point
   if (!is.null(axis_limit)) {
@@ -754,7 +784,9 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
     # All codons and amino acids; stop-free length in the 5' UTR only
     regions        = list(stopfree = "5utr"),
     noise_filter   = 0,
-    label_quantile = 0.86,
+    # Label points with p <= 1e-100 on either axis: matches a band tier, so
+    # every point outside the 1e-100 band on at least one axis is labelled
+    label_p        = 1e-100,
     band_style     = "cross",
     # This plot only: "cdn.AUG%" instead of the table's "codon.AUG%"
     short_name_overrides = c(codon_freqs = "cdn.<x>%")
