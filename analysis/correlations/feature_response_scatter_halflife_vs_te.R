@@ -1,53 +1,37 @@
 # =============================================================================
-# Feature × two-response correlation scatter — top 20% labelled
+# Feature x two-response correlation scatter: half-life vs TE (main version)
 # =============================================================================
-# Single-plot variant of feature_response_scatter.R (the "included" plot; here
-# halflife on x, TE on y). Differences from the original:
-#   - label_quantile 0.8: the top 20% of points by distance from origin are
-#     labelled. Was 30% (hence the file and output names) until all codons
-#     and amino acids were added, which took the plot to ~217 points
-#   - larger axis titles and tick numbers
-#   - both axes tick every 0.1, with a major gridline at each tick (no minor)
-#   - square panel, both axes fixed at +/-0.6 (axis_limit = NULL to free them)
-#   - shaded p-value bands per axis at 1e-2 / 1e-25 / 1e-100 / 1e-250
-#     (p_tiers = NULL to drop them)
-#   - runner: all codons and amino acids, stop-free length in the 5' UTR
-#     only, and codons labelled "cdn.<x>%" (short_name_overrides; the
-#     feature table keeps "codon.<x>%" everywhere else)
+# THE feature-correlation scatter. Each point is a feature in one region,
+# placed by its correlation with half-life (x) and translation efficiency (y).
+# It replaces feature_response_scatter.R and its plots (te_vs_halflife
+# "included" / top_3 / top_1, and the earlier halflife_vs_te_top30); that file
+# is deleted and feature_response_scatter() now lives only here.
 #
-# The scatter function below is a copy of feature_response_scatter(); the
-# original file runs its plots when sourced, so it is not sourced here. See it
-# for full parameter documentation.
+# Main plot (runner below), output feature_response_scatter_halflife_vs_te.*:
+#   - core features, with all codons and amino acids; stop-free length in the
+#     5' UTR only; codons labelled "cdn.<x>%" on this plot only
+#     (short_name_overrides; the feature table keeps "codon.<x>%")
+#   - top 20% of points by distance from origin labelled
+#   - square panel, both axes fixed at +/-0.6, ticks every 0.1
+#   - per-axis p-value bands at 1e-2 / 1e-25 / 1e-100 / 1e-250 (cross style;
+#     band_style = "box" bands by the smaller p instead)
+#   - codon and amino-acid points drawn first (underneath), points at alpha 0.7
 #
-# Usage:
-#   source("R/load_all.R")
-#   source("analysis/correlations/feature_response_scatter_top30.R")
-#   out <- feature_response_scatter(build_dataset("human"), label_quantile = 0.8)
-# =============================================================================
-
-source("R/load_all.R")
-#   source("analysis/correlations/feature_response_scatter.R")
-#   df  <- build_dataset("human")
+# Quadrant tables: analysis/correlations/quadrant_export.R.
 #
-#   # Default: TE vs halflife, all features, per-column granularity
-#   out <- feature_response_scatter(df)
-#   print(out$plot)
+# Sourcing this file at top level runs the runner. To get the function only:
+#   e <- new.env(); sys.source("analysis/correlations/feature_response_scatter_halflife_vs_te.R", envir = e)
+#   out <- e$feature_response_scatter(build_dataset("human"))
 #
-#   # Cleaner: collapse to one point per (group, region), filter noise:
-#   out <- feature_response_scatter(
-#     df, collapse = "region", noise_filter = 0.1
-#   )
-#
-#   # Restrict to structure features only:
-#   out <- feature_response_scatter(df, include = "structure")
-#
+# Other uses of the function:
+#   # One point per (group, region), noise filtered:
+#   feature_response_scatter(df, collapse = "region", noise_filter = 0.1)
+#   # Structure features only:
+#   feature_response_scatter(df, include = "structure")
 #   # Saluki diagnostic: which features explain Saluki's residuals?
-#   out <- feature_response_scatter(
-#     df,
-#     response_x = "saluki_prediction",
-#     response_y = "prediction_difference",
-#     exclude_columns = c("^halflife$")
-#   )
+#   feature_response_scatter(df, response_x = "saluki_prediction",
+#                            response_y = "prediction_difference",
+#                            exclude_columns = c("^halflife$"))
 # =============================================================================
 
 source("R/load_all.R")
@@ -132,6 +116,11 @@ suppressPackageStartupMessages({
 #' @param band_fill       Band colour (default "grey40").
 #' @param band_alpha      Opacity of one band layer (default 0.09); bands
 #'                       stack, so the centre is darkest.
+#' @param point_alpha     Point opacity (default 0.7).
+#' @param underneath_groups Feature ids whose points are drawn first, under
+#'                       everything else (default codons and amino acids,
+#'                       84 points that would otherwise cover the rest).
+#'                       NULL = data order.
 #' @param repel_args      Named list overriding ggrepel::geom_text_repel()
 #'                       settings (see `repel_defaults` in the body).
 #' @return list(plot, table). Table columns:
@@ -168,6 +157,9 @@ feature_response_scatter <- function(df,
                                      band_style      = c("cross", "box"),
                                      band_fill       = "grey40",
                                      band_alpha      = 0.09,
+                                     point_alpha     = 0.7,
+                                     underneath_groups = c("codon_freqs",
+                                                           "aa_freqs"),
                                      repel_args      = list()) {
 
   method     <- match.arg(method)
@@ -463,6 +455,14 @@ feature_response_scatter <- function(df,
   }
 
   # Make the categorical axes factors so legend ordering is consistent
+  # Draw order: ggplot draws points in row order, so the many small-effect
+  # codon / amino-acid points go first and sit underneath the rest
+  # (the returned table keeps its original order)
+  result$.row <- seq_len(nrow(result))
+  if (length(underneath_groups) > 0) {
+    result <- result[order(!(result$group %in% underneath_groups)), ]
+  }
+
   group_order <- intersect(names(palette), unique(result$group))
   result$group_f <- factor(result$group, levels = group_order)
   shape_order <- intersect(names(shapes), unique(result$region))
@@ -645,7 +645,7 @@ feature_response_scatter <- function(df,
                         colour = "grey50", linewidth = 0.4) +
     ggplot2::geom_point(
       ggplot2::aes(colour = group_f, shape = region_f),
-      size = 3, alpha = 0.85, stroke = 0.7
+      size = 3, alpha = point_alpha, stroke = 0.7
     ) +
     do.call(ggrepel::geom_text_repel, c(
       list(mapping = ggplot2::aes(label = label_text, colour = group_f)),
@@ -721,6 +721,7 @@ feature_response_scatter <- function(df,
 
   # --- R9: return table without the plot-only helper columns -------------
   table_out <- result |>
+    dplyr::arrange(.row) |>
     dplyr::select(dplyr::any_of(c(
       "species", "variable", "group", "supergroup", "region",
       "n_variables", "representative",
@@ -763,7 +764,7 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
   # default pdf device, which cannot draw the superscripts or Δ
   if (interactive()) print(out$plot)
 
-  base <- "feature_response_scatter_halflife_vs_te_top30"
+  base <- "feature_response_scatter_halflife_vs_te"
   ggplot2::ggsave(
     file.path(OUTPUT_DIR, "plots", paste0(base, ".jpg")),
     plot = out$plot, width = 300, height = 220, units = "mm", dpi = 300
@@ -777,6 +778,6 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
             file.path(OUTPUT_DIR, "tables", paste0(base, ".csv")),
             row.names = FALSE)
 
-  message("\nFeature response scatter (top 20% labelled) complete: ",
+  message("\nFeature response scatter (half-life vs TE) complete: ",
           file.path(OUTPUT_DIR, "plots", base), ".{jpg,pdf}")
 }

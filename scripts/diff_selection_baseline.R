@@ -40,7 +40,11 @@ base    <- read.csv("scripts/selection_baseline.csv", stringsAsFactors = FALSE)
 
 ranked  <- load_fns("analysis/correlations/feature_correlation_ranked.R")
 dotplot <- load_fns("analysis/correlations/feature_correlation_dotplot.R")
-scatter <- load_fns("analysis/correlations/feature_response_scatter.R")
+# feature_response_scatter.R was folded into the main half-life vs TE scatter;
+# the baseline keys below keep the old script name. The function's defaults now
+# put half-life on x, but these checks compare plotted feature sets, which do
+# not depend on orientation.
+scatter <- load_fns("analysis/correlations/feature_response_scatter_halflife_vs_te.R")
 
 top2 <- list(codon_freqs = 2, aa_freqs = 2)
 now  <- list()   # key "script | job" -> character vector "feature_id | stem | region"
