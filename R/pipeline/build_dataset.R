@@ -149,7 +149,8 @@ build_dataset <- function(species, rebuild = FALSE,
     rnalfold       = load_rnalfold(species),
     rnaup          = load_rnaup(species),
     sequence_basic = load_sequence_basic(species), # REPLACEMENT
-    stopfree       = load_stopfree(species)
+    stopfree       = load_stopfree(species),
+    motif_scores   = load_motif_scores(species)    # ARE / PBE / polyA bitscore sums
   )
   
   rnaplfold_df <- load_rnaplfold(species)   # local accessibility

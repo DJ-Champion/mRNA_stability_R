@@ -662,6 +662,52 @@ load_alu <- function(species) {
 }
 
 
+#' Load regulatory-motif bitscore sums (Long Form).
+#'
+#' One row per (transcript, region) for mRNA, 5' UTR, CDS and 3' UTR: the
+#' summed bitscore of every occurrence of the AU-rich element (ARE), Pumilio
+#' binding element (PBE) and polyadenylation element (polyA) in that region.
+#' 0 means no occurrence, not missing. mRNA = 5' UTR + CDS + 3' UTR.
+#'
+#' The file's transcript ids are unversioned (it was built on MANE v1.5; the
+#' pipeline is on v1.3), so they are mapped onto the versioned ids in
+#' transcripts.csv. A cross-check of the two MANE releases found no project
+#' transcript whose version differs between them, so matching on the
+#' unversioned id joins no score from a changed sequence. Transcripts with no
+#' row here (about 1% of the cohort, MANE Select in both releases, cause
+#' upstream) stay NA, as do the few built transcripts absent from
+#' transcripts.csv (no gene_id, so no half-life either). The file's half_life (identical to halflife.csv) and
+#' gene_id are dropped (R12).
+load_motif_scores <- function(species) {
+  df <- read_if_exists(species_path(species, "motif_scores.tsv"))
+  if (is.null(df)) return(NULL)
+  tx <- load_transcripts(species)
+  if (is.null(tx)) {
+    warning("load_motif_scores: transcripts.csv missing, cannot map ",
+            "unversioned transcript ids; skipped", call. = FALSE)
+    return(NULL)
+  }
+  id_map <- tx |>
+    dplyr::distinct(transcript_id) |>
+    dplyr::mutate(tid = sub("\\..*$", "", transcript_id)) |>
+    dplyr::distinct(tid, .keep_all = TRUE)
+
+  df <- df |>
+    lowercase_names() |>
+    normalise_region() |>
+    dplyr::select(tid = transcript_id, region, are_score, pbe_score, polya_score)
+
+  n_tx  <- dplyr::n_distinct(df$tid)
+  n_hit <- sum(unique(df$tid) %in% id_map$tid)
+  message(sprintf("  motif_scores: %d of %d transcripts map to transcripts.csv",
+                  n_hit, n_tx))
+
+  df |>
+    dplyr::inner_join(id_map, by = "tid") |>
+    dplyr::select(transcript_id, region, are_score, pbe_score, polya_score)
+}
+
+
 #' Load nucleotide translation efficiency features (whatever your upstream
 #' `nte` step produces). Expected columns: transcript_id plus nte_* columns.
 load_nte <- function(species) {
