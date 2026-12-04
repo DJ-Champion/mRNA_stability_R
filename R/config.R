@@ -56,7 +56,11 @@ SPLITS_DIR <- file.path(DATA_ROOT, "splits")
 #
 # v22: Alu content from the hg38 RepeatMasker track (alu_count_mrna, alu_count_3utr,
 #      alu_frac_3utr, alu_inverted_pairs_3utr, alu_pair_gap_3utr; see load_alu()).
-CACHE_VERSION <- 22L
+#
+# v24: regulatory-motif bitscore sums, are_score_<region>, pbe_score_<region>
+#      and polya_score_<region> for 5utr/cds/3utr/mrna (see load_motif_scores()).
+#      v23 is skipped: another branch already wrote a human_dataset_v23.rds.
+CACHE_VERSION <- 24L
 
 
 # --- Region vocabulary -------------------------------------------------------
@@ -82,7 +86,9 @@ REGIONS <- c("5utr", "cds", "3utr", "mrna", "utrpair",
 REGION_ALIASES <- c(
   tail_region        = "last100",
   start_codon_region = "start",
-  stop_codon_region  = "stop"
+  stop_codon_region  = "stop",
+  "5' utr"           = "5utr",   # motif_scores.tsv ("5' UTR", lowercased)
+  "3' utr"           = "3utr"
 )
 
 

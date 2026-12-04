@@ -481,6 +481,32 @@ Modelling: `tidymodels`, `finetune`, `xgboost`, `future`.
 Saluki preprocessing only: `rhdf5` (Bioconductor).
 
 
+## No covariate adjustment (for now)
+
+Reported feature–response correlations are **unadjusted**: no partial
+correlations, residualising or other "controlling for" length or composition
+(C+G%, U%, …), for any feature. This is a deliberate project decision, not an
+oversight: adjustment is hard to do properly and hard to report.
+
+Many features do track length and composition (the motif bitscore sums, for
+example, are sums over occurrences and correlate ρ ≈ 0.7 with 3' UTR length).
+Where that matters, report how strongly a feature tracks length or
+composition alongside its correlation, as
+`analysis/motif_scores/motif_screen.R` does, but do not partial it out.
+
+**Open question, to look into:** whether and how to adjust properly (which
+covariates, partial rank correlation vs. residualising vs. stratifying, how to
+present it), so that if it is adopted it is applied to every metric the same
+way rather than to one feature at a time. Analyses that already adjust
+(Figure 5 panel C's hollow points, `analysis/structure/figure5.R`; the
+RNAplfold screens in `analysis/rnaplfold/`) predate this note and fall under
+the same question.
+
+This is about *analysis*, not feature definitions: features built to remove
+composition by construction (MFE z-scores against dinucleotide shuffles,
+`mfe_delta`, the RNAup avoidance z) are features in their own right.
+
+
 ## Known limitations
 
 - Cache invalidation is by integer version, not by hashing the source files.
