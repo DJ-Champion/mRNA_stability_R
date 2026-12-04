@@ -424,6 +424,10 @@ Note they are deliberately absent from `FEATURE_PATTERNS`. Adding a `family` key
 
 A re-derived split is not reproducible even with a fixed seed: a rebuilt `family.tsv`, a different R version, or a changed row order can move genes between train and test, and results stop being comparable with nothing looking wrong. `family.tsv` carries no record of the clustering run behind it, so the artefact stores that file's md5; `attach_splits()` warns if the dataset and the split were built from different ones.
 
+### R15 — Report feature–response correlations unadjusted
+
+Do NOT partial out, residualise or otherwise "control for" length or composition when reporting a feature's correlation with a response, for any feature. It is a project decision pending a proper method applied to every metric at once (README, "No covariate adjustment (for now)"). Reporting how strongly a feature tracks length or composition, next to its raw correlation, is fine.
+
 ---
 
 ## 5. Anti-patterns
