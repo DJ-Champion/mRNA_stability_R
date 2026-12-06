@@ -28,6 +28,7 @@ suppressPackageStartupMessages({
 # Chosen with the XGB_TARGET environment variable (default "halflife"):
 #
 #   XGB_TARGET=translation_efficiency Rscript analysis/models/xgb_structure_comparison.R
+#   XGB_TARGET=gini_cytoplasm_mrna    Rscript analysis/models/xgb_structure_comparison.R
 #
 # Everything else — predictors, split, tuning, bootstrap, figures — is shared.
 # Each response writes to its own folder (run_dir()), and the fit cache is keyed
@@ -36,9 +37,11 @@ suppressPackageStartupMessages({
 # ROW POLICY per response: every gene with a non-missing target and a split.
 # For translation efficiency (missing for ~26% of human genes) that shrinks the
 # eligible set; the committed family-blocked split is reused as it stands,
-# because dropping genes cannot put a family on both sides of it.
+# because dropping genes cannot put a family on both sides of it. The Gini
+# responses shrink it much further: 1,430 cytoplasm / 2,240 nucleoplasm genes
+# after build_dataset()'s short-UTR filter.
 #
-# Both responses are modelled RAW. `halflife` is PC1 of the Agarwal & Kelley
+# Every response is modelled RAW (Gini is bounded, 0.49-0.96 here). `halflife` is PC1 of the Agarwal & Kelley
 # (2022) consensus half-life measure, not a duration in hours: a signed, roughly
 # symmetric score (range -17.2 to +18.2, sd 4.81 on the human v10 cache), and a
 # log is undefined on negative values. RMSE and MAE are in the response's units (for TE, a unitless residual).
@@ -56,8 +59,46 @@ RESPONSES <- list(
     axis  = "Translation Efficiency",
     note  = paste("Ribo-seq translation efficiency (mean_te), a unitless",
                   "compositional-regression residual (Liu et al. 2025;",
-                  "Zheng et al. 2025), untransformed"))
+                  "Zheng et al. 2025), untransformed")),
+  # icSHAPE structural Gini, whole mRNA: MEASURED structure as the response, so
+  # the contrast asks whether computed folding predicts it beyond composition.
+  # A supplementary analysis to the half-life one, and different in three ways:
+  #
+  #   extra_baseline  `expression` joins BOTH models. It is Gini's strongest
+  #                   single correlate (Spearman -0.43 cytoplasm, -0.49
+  #                   nucleoplasm), and adding it to one model only would fold
+  #                   it into the structure contrast. Gini targets only; the
+  #                   half-life and TE baselines are unchanged.
+  #   coverage_col    icshape_nvalid_* (positions scored). Never a predictor —
+  #                   it comes from the Gini data itself — but kept in the frame
+  #                   for the coverage check (section 12b). Gini-from-icSHAPE
+  #                   already drops regions with <= 15 scored positions.
+  #   cv              162-242 test genes only, so the committed holdout is
+  #                   joined by repeated nested CV over every Gini gene
+  #                   (section 13f), as a supplementary estimate.
+  gini_cytoplasm_mrna = list(
+    label          = "cytoplasmic icSHAPE Gini",
+    axis           = "icSHAPE Gini, cytoplasm",
+    note           = paste("Gini of per-nucleotide icSHAPE reactivity over the",
+                           "whole mRNA, HEK293 cytoplasm (Sun et al. 2019),",
+                           "untransformed"),
+    extra_baseline = "expression",
+    coverage_col   = "icshape_nvalid_cytoplasm_mrna",
+    cv             = TRUE),
+  gini_nucleoplasm_mrna = list(
+    label          = "nucleoplasmic icSHAPE Gini",
+    axis           = "icSHAPE Gini, nucleoplasm",
+    note           = paste("Gini of per-nucleotide icSHAPE reactivity over the",
+                           "whole mRNA, HEK293 nucleoplasm (Sun et al. 2019),",
+                           "untransformed"),
+    extra_baseline = "expression",
+    coverage_col   = "icshape_nvalid_nucleoplasm_mrna",
+    cv             = TRUE)
 )
+
+# Gini-from-icSHAPE keeps a region only with MORE than this many scored
+# positions (lib/gini_core.py, VALID_CUTOFF). Asserted, not reapplied.
+GINI_MIN_VALID <- 15L
 
 TARGET_COL <- Sys.getenv("XGB_TARGET", "halflife")
 if (!TARGET_COL %in% names(RESPONSES)) {
@@ -82,8 +123,8 @@ MODELS <- c(REFERENCE_MODEL, STRUCTURE_MODEL)
 # The `structure` supergroup member that is NOT part of the structure block.
 # icSHAPE Gini is 80-91% missing on the human cache, and — more importantly —
 # it is MEASURED rather than computed, so a model containing it cannot score a
-# transcript nobody has probed. Anything using it is a different kind of model
-# and belongs in its own, later, supplementary analysis.
+# transcript nobody has probed. It is never a PREDICTOR; the Gini responses in
+# RESPONSES use it as the outcome instead (XGB_TARGET=gini_cytoplasm_mrna).
 PROBING_GROUP <- "probing"
 
 
@@ -251,11 +292,24 @@ predictors_for <- function(el, model) {
 #' @export
 eligible_dataset <- function(species = "human") {
 
-  df <- build_dataset(species) |>
-    drop_excluded(verbose = FALSE) |>
+  info <- response_info()
+  # Columns the table flags out everywhere but this response needs: an extra
+  # baseline column, and the coverage column the coverage check reads.
+  retain <- c(info$extra_baseline, info$coverage_col)
+
+  df <- build_dataset(species)
+  df <- df |>
+    drop_excluded(exclude = setdiff(excluded_columns(df), retain),
+                  verbose = FALSE) |>
     attach_splits()
 
-  base_cols <- baseline_columns(df)
+  missing_retain <- setdiff(retain, names(df))
+  if (length(missing_retain)) {
+    stop("response '", TARGET_COL, "' needs column(s) absent from the cache: ",
+         paste(missing_retain, collapse = ", "), call. = FALSE)
+  }
+
+  base_cols <- c(baseline_columns(df), info$extra_baseline)
   str_cols  <- structure_columns(df)
   gini_cols <- probing_columns(df)
 
@@ -263,10 +317,19 @@ eligible_dataset <- function(species = "human") {
             length(intersect(base_cols, gini_cols)) == 0,
             length(intersect(str_cols, gini_cols)) == 0,
             !TARGET_COL %in% c(base_cols, str_cols),
-            length(intersect(META_COLS, c(base_cols, str_cols))) == 0)
+            length(intersect(META_COLS, c(base_cols, str_cols))) == 0,
+            !any(grepl("^icshape_nvalid_", c(base_cols, str_cols))),
+            !"halflife" %in% c(base_cols, str_cols) || TARGET_COL == "halflife")
 
   keep <- df |>
     filter(!is.na(.data[[TARGET_COL]]), !is.na(split))
+
+  if (!is.null(info$coverage_col) &&
+      any(keep[[info$coverage_col]] <= GINI_MIN_VALID, na.rm = TRUE)) {
+    stop("rows with <= ", GINI_MIN_VALID, " scored icSHAPE positions in ",
+         info$coverage_col, ": the Gini-from-icSHAPE cutoff was not applied ",
+         "upstream", call. = FALSE)
+  }
 
   # Constant on the data the model may learn from. Checked on train+val rather
   # than on everything, because inspecting test to decide the predictor set is
@@ -321,6 +384,10 @@ report_feature_sets <- function(el) {
   }
 
   cat(sprintf("\nBaseline features : %d\n", length(el$baseline)))
+  if (length(response_info()$extra_baseline)) {
+    cat("  of which added for this response only: ",
+        paste(response_info()$extra_baseline, collapse = ", "), "\n")
+  }
   if (length(el$dropped_zv)) {
     cat("Dropped (zero variance on train+val): ",
         paste(el$dropped_zv, collapse = ", "), "\n")
@@ -343,6 +410,6 @@ report_feature_sets <- function(el) {
   }
   cat(sprintf("  (%s excluded from both models: %d columns, measured rather\n",
               PROBING_GROUP, length(el$probing)))
-  cat("   than computed from sequence — a later, supplementary model)\n")
+  cat("   than computed from sequence — never predictors)\n")
   invisible(el)
 }

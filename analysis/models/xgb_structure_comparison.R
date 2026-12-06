@@ -49,6 +49,13 @@
 #   XGB_GRID_SIZE=6 Rscript analysis/models/xgb_structure_comparison.R  # smoke
 #   XGB_REFIT=1     Rscript analysis/models/xgb_structure_comparison.R  # re-tune
 #   XGB_TARGET=translation_efficiency Rscript analysis/models/xgb_structure_comparison.R
+#   XGB_TARGET=gini_cytoplasm_mrna    Rscript analysis/models/xgb_structure_comparison.R
+#   XGB_CV_REPEATS=1 ...   # smoke-sized repeated CV (Gini targets; section 13f)
+#
+# GINI TARGETS (supplementary). Same split, grid, tuning and bootstrap, with
+# three additions defined in RESPONSES: `expression` in both models, a coverage
+# check on the test set (12b), and repeated nested CV over every Gini gene
+# (13f), because a ~200-gene test set gives a wide interval on its own.
 # =============================================================================
 
 suppressPackageStartupMessages({
@@ -76,6 +83,17 @@ N_PERM     <- 10000L   # sign-flip replicates for the secondary p-value
 # change to this file before committing to the full search.
 GRID_SIZE  <- as.integer(Sys.getenv("XGB_GRID_SIZE", "60"))
 N_CHUNKS   <- 5L       # family-blocked slices of test, for the consistency plot
+
+# Repeated nested CV (section 13f). On by default for responses that ask for it
+# (the Gini targets); XGB_CV=1 forces it for any response, which on half-life's
+# ~12,000 genes means many hours, and XGB_CV=0 skips it (holdout only).
+RUN_CV     <- if (Sys.getenv("XGB_CV") %in% c("0", "1")) {
+  Sys.getenv("XGB_CV") == "1"
+} else {
+  isTRUE(response_info()$cv)
+}
+CV_V       <- 5L
+CV_REPEATS <- as.integer(Sys.getenv("XGB_CV_REPEATS", "5"))
 
 # Parallelism is split ACROSS resamples rather than handed to xgboost, because
 # xgboost scales badly on a problem this shape: measured on this dataset, going
@@ -111,6 +129,14 @@ FAVOURS      <- c(rsq_trad = "delta > 0 favours Structure",
 log_msg <- function(...) {
   cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), ..., "\n", sep = "")
   utils::flush.console()
+}
+
+# Write-then-rename, so a run killed mid-save leaves the previous cache intact
+# rather than a truncated .rds that the next run cannot read.
+save_rds_atomic <- function(x, path) {
+  tmp <- paste0(path, ".tmp")
+  saveRDS(x, tmp)
+  file.rename(tmp, path)
 }
 
 # Started once, before any model is tuned, so both searches run under identical
@@ -362,7 +388,7 @@ if (is.null(cached)) {
                    if (is.null(reuse[[m]])) tuned[[m]]$tune$splits else reuse[[m]]$splits) |>
                    setNames(MODELS),
                  tuned_at = Sys.time())
-  saveRDS(cached, FITS_PATH)
+  save_rds_atomic(cached, FITS_PATH)
 }
 
 future::plan(future::sequential)   # workers no longer needed
@@ -447,7 +473,7 @@ chk("Without Structure is nested inside With Structure",
     paste(MODELS, collapse = " < "))
 chk("No icSHAPE probing column is a predictor in either model",
     length(intersect(unlist(used), el$probing)) == 0,
-    "measured, not computed — a later supplementary model")
+    "measured, not computed from sequence")
 chk("No amino-acid or nucleotide-fraction column is a predictor",
     !any(grepl("^(aa_|frac_|purine_|amino_)", unlist(used))),
     "exact functions of retained codon / GC / skew columns")
@@ -456,6 +482,17 @@ chk("No last-exon-length column is a predictor",
     "3'UTR-length proxy; length_3utr is already in the baseline")
 chk("No translation-efficiency variable in either model",
     !any(grepl("translation_efficiency", unlist(used))))
+chk("No half-life variable in either model",
+    !"halflife" %in% unlist(used))
+chk("No icSHAPE coverage (n_valid) column is a predictor",
+    !any(grepl("^icshape_nvalid_", unlist(used))),
+    "measured with the Gini, not a feature of the mRNA")
+if (length(response_info()$extra_baseline)) {
+  chk("Response-specific baseline columns are in BOTH models",
+      all(vapply(MODELS, function(m)
+        all(response_info()$extra_baseline %in% used[[m]]), logical(1))),
+      paste(response_info()$extra_baseline, collapse = ", "))
+}
 chk("No identifier, family or outcome-derived column is a predictor",
     length(intersect(unlist(used), c(META_COLS, TARGET_COL))) == 0)
 chk("Every test gene has a prediction from both models",
@@ -641,6 +678,52 @@ print(as.data.frame(
   row.names = FALSE, digits = 4)
 
 
+# ----------------------------- 12b. Coverage check (Gini targets) -----------
+# A Gini over whole-mRNA is estimated from however much of the transcript was
+# scored, which ranges from under 1% to all of it (the only upstream cutoff is
+# > 15 positions). Low coverage means a noisier target, which caps achievable
+# R-squared for both models alike. Test genes are cut into thirds by the
+# FRACTION of the mRNA scored (n_valid / length_mrna), and both models — and
+# the paired delta — are scored within each third. Diagnostic only: coverage
+# is never a predictor. Cut points come from train+val, so test does not
+# choose its own bins.
+
+coverage_table <- NULL
+cov_col <- response_info()$coverage_col
+if (!is.null(cov_col)) {
+  frac_scored <- function(d) d[[cov_col]] / d$length_mrna
+  cuts <- quantile(frac_scored(trainval), c(1, 2) / 3, na.rm = TRUE)
+  cov_bin <- cut(frac_scored(testing_), c(-Inf, cuts, Inf),
+                 labels = c("low", "middle", "high"))
+
+  coverage_table <- map_dfr(levels(cov_bin), function(b) {
+    idx <- which(cov_bin == b)
+    pt  <- boot_stat(idx)["rsq_trad", ]
+    set.seed(SEED)
+    d <- vapply(seq_len(N_BOOT), function(i) {
+      r <- boot_stat(sample(idx, length(idx), replace = TRUE))["rsq_trad", ]
+      r[STRUCTURE_MODEL] - r[REFERENCE_MODEL]
+    }, numeric(1))
+    tibble(coverage   = b,
+           n          = length(idx),
+           frac_range = sprintf("%.2f-%.2f", min(frac_scored(testing_)[idx]),
+                                max(frac_scored(testing_)[idx])),
+           rsq_without = pt[REFERENCE_MODEL],
+           rsq_with    = pt[STRUCTURE_MODEL],
+           delta       = pt[STRUCTURE_MODEL] - pt[REFERENCE_MODEL],
+           ci_low      = unname(quantile(d, 0.025)),
+           ci_high     = unname(quantile(d, 0.975)))
+  }) |>
+    mutate(coverage = factor(coverage, levels = c("low", "middle", "high")))
+
+  write_csv(coverage_table,
+            file.path(TABLE_DIR, "xgb_structure_coverage_metrics.csv"))
+  cat("\n=== Held-out R-squared by fraction of the mRNA scored (", cov_col,
+      ") ===\n", sep = "")
+  print(as.data.frame(coverage_table), row.names = FALSE, digits = 3)
+}
+
+
 # ----------------------------- 13. Gain importance (model-derived) ----------
 # Extracted here because it needs the fitted models. The FIGURE that draws it
 # lives in xgb_structure_plots.R, like every other figure — see section 16.
@@ -696,13 +779,18 @@ cat("participating below average. Gain says a feature was used, not needed.\n")
 # descriptive table. Complete cases: the training pool contains NAs under this
 # row policy, and qr() does not merely warn on those — it fails outright with
 # "NA/NaN/Inf in foreign function call".
+#
+# ADJUSTED R^2, with a floor of 5 rows per predictor. On the Gini responses
+# (~1,070 complete rows for ~115 predictors) plain R^2 would credit the
+# baseline with roughly p/n ~ 0.1 of every column by chance alone; the
+# adjustment removes that, and is negligible on half-life's ~9,000 rows.
 
 log_msg("Measuring how much of each structure feature the baseline explains")
 
 red_rows <- trainval[stats::complete.cases(
   trainval[, c(BASELINE, STRUCTURE), drop = FALSE]), , drop = FALSE]
 
-if (nrow(red_rows) < 10 * length(BASELINE)) {
+if (nrow(red_rows) < 5 * length(BASELINE)) {
   log_msg("  skipped: only ", nrow(red_rows), " complete rows for ",
           length(BASELINE), " predictors — too few to regress against")
   redundancy <- tibble(structure_feature = character(), family = character(),
@@ -726,12 +814,16 @@ if (nrow(red_rows) < 10 * length(BASELINE)) {
   }, character(1))
 
   qr_base <- qr(cbind(1, as.matrix(red_rows[, BASELINE])))
+  n_red   <- nrow(red_rows)
+  p_red   <- qr_base$rank - 1L          # aliased baseline columns don't count
   redundancy <- tibble(
     structure_feature = STRUCTURE,
     family            = unname(family_of[STRUCTURE]),
     r2_from_baseline  = vapply(STRUCTURE, function(v) {
-      y <- red_rows[[v]]
-      1 - sum((y - qr.fitted(qr_base, y))^2) / sum((y - mean(y))^2)
+      y  <- red_rows[[v]]
+      r2 <- 1 - sum((y - qr.fitted(qr_base, y))^2) / sum((y - mean(y))^2)
+      # Floored at 0: a slightly negative adjusted value just means "none".
+      max(0, 1 - (1 - r2) * (n_red - 1) / (n_red - p_red - 1))
     }, numeric(1))
   ) |>
     arrange(desc(r2_from_baseline)) |>
@@ -757,6 +849,159 @@ if (nrow(redundancy) > 0) {
   cat("families is the signature of baseline information re-entering under a\n")
   cat("structure label; a gain carried by the z-scores, which are normalised\n")
   cat("against shuffled sequence, is not.\n")
+}
+
+
+# ----------------------------- 13f. Repeated nested CV (supplementary) ------
+# The holdout above is the primary result, comparable with the half-life and
+# TE runs. For a small response (the Gini targets, 162-242 test genes) its
+# interval is wide, so this pre-specified supplement scores every eligible
+# gene out-of-fold instead:
+#
+#   outer   CV_V folds x CV_REPEATS repeats over ALL eligible genes (test
+#           included — the holdout evaluation is already done), blocked on
+#           family, so no gene is scored by a model that saw a relative
+#   inner   the SAME tuning as the holdout: INNER_V family-blocked folds, the
+#           same grid, racing, best by RMSE — re-run inside every outer fold,
+#           on that fold's training genes only
+#
+# Both models share each outer fold's inner folds. The contrast is the per-fold
+# paired delta, summarised with the Nadeau-Bengio corrected resampled t: folds
+# share most of their training genes, so the naive variance of the fold deltas
+# understates the real one, and the correction inflates it by n_test/n_train.
+#
+# Results are saved after every outer fold, keyed like the fit cache, so an
+# interrupted run resumes where it stopped.
+
+cv_summary <- NULL
+cv_pooled  <- NULL
+if (RUN_CV) {
+  log_msg(sprintf("Repeated nested CV: %d folds x %d repeats over %d genes",
+                  CV_V, CV_REPEATS, nrow(dat)))
+  fam_col <- paste0("family_id_", BLOCK_LEVEL)
+
+  set.seed(SEED)
+  outer <- group_vfold_cv(dat, group = all_of(fam_col), v = CV_V,
+                          repeats = CV_REPEATS, balance = "observations")
+  if (CV_REPEATS == 1L) outer$id2 <- outer$id     # single repeat: id is the fold
+  if (CV_REPEATS == 1L) outer$id  <- "Repeat1"
+
+  cv_key <- list(preds = PREDS, genes = dat$gene_id, seed = SEED,
+                 grid = xgb_grid, inner_v = INNER_V, cv_v = CV_V,
+                 repeats = CV_REPEATS, target = TARGET_COL)
+  CV_PATH <- file.path(RUN_DIR, "cv_fold_predictions.rds")
+  cv_done <- list()
+  if (!force_refit && file.exists(CV_PATH)) {
+    prev <- readRDS(CV_PATH)
+    if (identical(prev$key, cv_key)) {
+      cv_done <- prev$done
+      log_msg("  resuming: ", sum(!vapply(cv_done, is.null, logical(1))),
+              " of ", nrow(outer), " outer folds already done")
+    }
+  }
+
+  future::plan(future::multisession, workers = N_WORKERS)
+  for (i in seq_len(nrow(outer))) {
+    if (length(cv_done) >= i && !is.null(cv_done[[i]])) next
+    an <- analysis(outer$splits[[i]])
+    as <- assessment(outer$splits[[i]])
+    stopifnot(length(intersect(an[[fam_col]], as[[fam_col]])) == 0)
+
+    t0 <- Sys.time()
+    set.seed(SEED + i)
+    inner <- group_vfold_cv(an, group = all_of(fam_col), v = INNER_V,
+                            balance = "observations")
+    cv_done[[i]] <- map_dfr(MODELS, function(m) {
+      wf <- build_workflow(PREDS[[m]])
+      set.seed(SEED)
+      res <- tune_race_anova(
+        wf, resamples = inner, grid = xgb_grid,
+        metrics = metric_set(rmse, rsq_trad),
+        control = control_race(save_pred = FALSE, burn_in = 3L,
+                               parallel_over = "everything"))
+      best <- select_best(res, metric = "rmse")
+      set.seed(SEED)
+      f <- fit(finalize_workflow(wf, best), an)
+      tibble(repeat_id = outer$id[i], fold = outer$id2[i], model = m,
+             n_train = nrow(an), gene_id = as$gene_id,
+             observed = as[[TARGET_COL]], predicted = predict(f, as)$.pred)
+    })
+    save_rds_atomic(list(key = cv_key, done = cv_done), CV_PATH)
+    log_msg(sprintf("  outer fold %d/%d (%s %s, %d test genes) in %.1f min",
+                    i, nrow(outer), outer$id[i], outer$id2[i], nrow(as),
+                    as.numeric(difftime(Sys.time(), t0, units = "mins"))))
+  }
+  future::plan(future::sequential)
+
+  cv_preds <- bind_rows(cv_done) |>
+    mutate(model = factor(model, levels = MODELS))
+  write_csv(cv_preds, file.path(TABLE_DIR, "xgb_structure_cv_predictions.csv"))
+
+  fold_metric <- function(o, p) c(
+    rsq_trad = 1 - sum((o - p)^2) / sum((o - mean(o))^2),
+    rmse     = sqrt(mean((o - p)^2)),
+    mae      = mean(abs(o - p)))
+
+  cv_folds <- cv_preds |>
+    group_by(repeat_id, fold, model) |>
+    summarise(n_test = n(), n_train = first(n_train),
+              m = list(fold_metric(observed, predicted)), .groups = "drop") |>
+    unnest_wider(m)
+  write_csv(cv_folds, file.path(TABLE_DIR, "xgb_structure_cv_fold_metrics.csv"))
+
+  # Nadeau & Bengio (2003) corrected resampled t, on per-fold paired deltas.
+  nb_test <- function(d, n_test, n_train) {
+    J  <- length(d)
+    se <- sqrt((1 / J + mean(n_test) / mean(n_train)) * stats::var(d))
+    t  <- mean(d) / se
+    c(estimate = mean(d),
+      ci_low   = mean(d) - stats::qt(0.975, J - 1) * se,
+      ci_high  = mean(d) + stats::qt(0.975, J - 1) * se,
+      p_value  = 2 * stats::pt(-abs(t), J - 1))
+  }
+
+  wide <- cv_folds |>
+    pivot_longer(all_of(BOOT_METRICS), names_to = "metric") |>
+    pivot_wider(names_from = model, values_from = value)
+
+  cv_summary <- wide |>
+    group_by(metric) |>
+    summarise(
+      n_folds     = n(),
+      rhs_value   = mean(.data[[REFERENCE_MODEL]]),
+      lhs_value   = mean(.data[[STRUCTURE_MODEL]]),
+      res         = list(nb_test(.data[[STRUCTURE_MODEL]] - .data[[REFERENCE_MODEL]],
+                                 n_test, n_train)),
+      .groups = "drop") |>
+    unnest_wider(res) |>
+    rename(delta = estimate) |>
+    mutate(contrast   = paste(STRUCTURE_MODEL, "vs", REFERENCE_MODEL),
+           favours    = unname(FAVOURS[metric]),
+           conclusive = !(ci_low <= 0 & ci_high >= 0),
+           primary    = metric == "rsq_trad",
+           metric     = factor(metric, levels = BOOT_METRICS)) |>
+    arrange(metric) |>
+    select(contrast, metric, primary, n_folds, lhs_value, rhs_value, delta,
+           ci_low, ci_high, p_value, favours, conclusive)
+  write_csv(cv_summary, file.path(TABLE_DIR, "xgb_structure_cv_summary.csv"))
+
+  # Each repeat scores every gene exactly once, so its out-of-fold predictions
+  # can also be pooled into one R-squared per repeat — the CV analogue of the
+  # holdout's single pooled number.
+  cv_pooled <- cv_preds |>
+    group_by(repeat_id, model) |>
+    summarise(n = n(), rsq_trad = fold_metric(observed, predicted)[["rsq_trad"]],
+              .groups = "drop")
+  write_csv(cv_pooled, file.path(TABLE_DIR, "xgb_structure_cv_pooled_rsq.csv"))
+
+  cat("\n=== Repeated nested CV (supplementary), Nadeau-Bengio corrected ===\n")
+  print(as.data.frame(cv_summary |> select(-contrast, -favours)),
+        row.names = FALSE, digits = 4)
+  cat("\nPooled out-of-fold R-squared per repeat:\n")
+  print(as.data.frame(cv_pooled |>
+                        select(-n) |>
+                        pivot_wider(names_from = model, values_from = rsq_trad)),
+        row.names = FALSE, digits = 4)
 }
 
 
@@ -792,11 +1037,16 @@ manifest <- list(
                           "not computed from sequence, and 80-91% missing);",
                           "translation efficiency excluded as a measured",
                           "phenotype; aa_*, frac_*, purine_/amino_* excluded as",
-                          "exact functions of retained columns"),
+                          "exact functions of retained columns; half-life and",
+                          "icSHAPE coverage (icshape_nvalid_*) never predictors"),
+  extra_baseline  = response_info()$extra_baseline,
   seed            = SEED,
   grid_size       = GRID_SIZE,
   inner_folds     = INNER_V,
   n_boot          = N_BOOT,
+  coverage_table  = coverage_table,
+  cv              = if (RUN_CV) list(v = CV_V, repeats = CV_REPEATS,
+                                     summary = cv_summary, pooled = cv_pooled),
   best_params     = lapply(finals, `[[`, "best"),
   model_metrics   = model_table,
   delta_table     = delta_table,
@@ -872,8 +1122,16 @@ summary_txt <- c(
   "                             length_3utr, which is itself in the baseline.",
   "  translation_efficiency     measured phenotype, not a sequence feature.",
   "  gini_* (icSHAPE)           measured rather than computed from sequence,",
-  "                             and 80-91% missing. A later, supplementary",
-  "                             model, not part of this comparison.",
+  "                             and 80-91% missing. Never a predictor (a Gini",
+  "                             response uses one as the outcome instead).",
+  "  icshape_nvalid_*           coverage of the Gini measurement, not a feature",
+  "                             of the mRNA.",
+  "  halflife                   the response of the main analysis; never a",
+  "                             predictor of another response.",
+  if (length(response_info()$extra_baseline))
+    c("",
+      sprintf("Added to BOTH models for this response only: %s",
+              paste(response_info()$extra_baseline, collapse = ", "))),
   "",
   strrep("-", 74),
   "Held-out results — With Structure vs Without Structure",
@@ -891,6 +1149,33 @@ summary_txt <- c(
   sprintf("Secondary sign-flip test (squared error): p = %.4g",
           perm_table$p_value[perm_table$loss == "squared error"][1]),
   "",
+  if (!is.null(coverage_table))
+    c(strrep("-", 74),
+      "Coverage check — held-out R-squared by fraction of the mRNA scored",
+      strrep("-", 74),
+      sprintf("  %-7s n=%3d  frac %s  R2 %.3f -> %.3f  delta %+.4f  [%+.4f, %+.4f]",
+              coverage_table$coverage, coverage_table$n,
+              coverage_table$frac_range, coverage_table$rsq_without,
+              coverage_table$rsq_with, coverage_table$delta,
+              coverage_table$ci_low, coverage_table$ci_high),
+      "Diagnostic only; coverage is never a predictor.",
+      ""),
+  if (!is.null(cv_summary))
+    c(strrep("-", 74),
+      sprintf("Supplementary — repeated nested CV (%d folds x %d repeats, %d genes)",
+              CV_V, CV_REPEATS, nrow(dat)),
+      strrep("-", 74),
+      vapply(seq_len(nrow(cv_summary)), function(i) {
+        r <- cv_summary[i, ]
+        sprintf("  %-9s %8.4f -> %8.4f  delta %+.4f  [%+.4f, %+.4f]  p = %.3g%s",
+                as.character(r$metric), r$rhs_value, r$lhs_value, r$delta,
+                r$ci_low, r$ci_high, r$p_value,
+                if (r$primary) "  *PRIMARY" else "")
+      }, character(1)),
+      "Mean over outer folds; Nadeau-Bengio corrected 95% CI and t-test on",
+      "the per-fold paired deltas. Every eligible gene (test included) is",
+      "scored out-of-fold once per repeat; tuning is re-run inside each fold.",
+      ""),
   strrep("-", 74),
   "Interpretation",
   strrep("-", 74),
