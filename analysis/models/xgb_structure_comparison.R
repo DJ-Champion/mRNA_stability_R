@@ -86,8 +86,12 @@ N_CHUNKS   <- 5L       # family-blocked slices of test, for the consistency plot
 
 # Repeated nested CV (section 13f). On by default for responses that ask for it
 # (the Gini targets); XGB_CV=1 forces it for any response, which on half-life's
-# ~12,000 genes means many hours.
-RUN_CV     <- isTRUE(response_info()$cv) || nzchar(Sys.getenv("XGB_CV"))
+# ~12,000 genes means many hours, and XGB_CV=0 skips it (holdout only).
+RUN_CV     <- if (Sys.getenv("XGB_CV") %in% c("0", "1")) {
+  Sys.getenv("XGB_CV") == "1"
+} else {
+  isTRUE(response_info()$cv)
+}
 CV_V       <- 5L
 CV_REPEATS <- as.integer(Sys.getenv("XGB_CV_REPEATS", "5"))
 
@@ -125,6 +129,14 @@ FAVOURS      <- c(rsq_trad = "delta > 0 favours Structure",
 log_msg <- function(...) {
   cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), ..., "\n", sep = "")
   utils::flush.console()
+}
+
+# Write-then-rename, so a run killed mid-save leaves the previous cache intact
+# rather than a truncated .rds that the next run cannot read.
+save_rds_atomic <- function(x, path) {
+  tmp <- paste0(path, ".tmp")
+  saveRDS(x, tmp)
+  file.rename(tmp, path)
 }
 
 # Started once, before any model is tuned, so both searches run under identical
@@ -376,7 +388,7 @@ if (is.null(cached)) {
                    if (is.null(reuse[[m]])) tuned[[m]]$tune$splits else reuse[[m]]$splits) |>
                    setNames(MODELS),
                  tuned_at = Sys.time())
-  saveRDS(cached, FITS_PATH)
+  save_rds_atomic(cached, FITS_PATH)
 }
 
 future::plan(future::sequential)   # workers no longer needed
@@ -914,7 +926,7 @@ if (RUN_CV) {
              n_train = nrow(an), gene_id = as$gene_id,
              observed = as[[TARGET_COL]], predicted = predict(f, as)$.pred)
     })
-    saveRDS(list(key = cv_key, done = cv_done), CV_PATH)
+    save_rds_atomic(list(key = cv_key, done = cv_done), CV_PATH)
     log_msg(sprintf("  outer fold %d/%d (%s %s, %d test genes) in %.1f min",
                     i, nrow(outer), outer$id[i], outer$id2[i], nrow(as),
                     as.numeric(difftime(Sys.time(), t0, units = "mins"))))
