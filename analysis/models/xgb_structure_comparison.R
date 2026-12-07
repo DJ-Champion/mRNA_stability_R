@@ -6,7 +6,10 @@
 #   Without Structure   non-structure transcript features
 #   With Structure      those + every computed secondary-structure feature
 #
-# One pre-specified contrast: With Structure vs Without Structure, on held-out R-squared.
+# One primary contrast: With Structure vs Without Structure, on held-out
+# Spearman rho between predicted and observed. (R-squared until 2026-12-07; it
+# moved to rho to match every other association in the paper. R-squared, RMSE
+# and MAE are still computed, bootstrapped and tabulated. See METRICS below.)
 #
 # The intended experimental difference between the two is the folding block.
 # Everything else — rows, gene ids, preprocessing, tuning resamples, tuning
@@ -110,21 +113,51 @@ for (d in c(RUN_DIR, PLOT_DIR, TABLE_DIR)) {
   dir.create(d, showWarnings = FALSE, recursive = TRUE)
 }
 
-# rsq_trad (1 - SSE/SST), not rsq. yardstick's `rsq` is the SQUARED CORRELATION
-# between truth and estimate, which ignores bias and scale and cannot go
-# negative — on held-out data that flatters a model that gets the ranking right
-# and the level wrong. rsq_trad is the "proportion of held-out variance
-# explained" this comparison is asking about. Both are reported; rsq_trad is
-# primary.
-METRICS <- metric_set(rsq_trad, rmse, mae, rsq)
+# Held-out evaluation metrics. All are computed by score_metrics() below, from
+# the same predictions, for the pooled table, every bootstrap replicate, every
+# test slice, the coverage bins and every nested-CV fold.
+#
+#   spearman  PRIMARY. Spearman rho between predicted and observed: how well
+#             the model ranks genes. The same statistic the paper uses for
+#             every feature-response association, so model and single-feature
+#             results sit on one scale. It ignores bias and scale entirely — a
+#             model that ranks genes perfectly but predicts the wrong level
+#             scores 1 — which is why the next two stay in every table.
+#   rsq_trad  1 - SSE/SST, the proportion of held-out variance explained.
+#             Penalises a wrong level or scale, can go negative. Not yardstick's
+#             `rsq`, the squared Pearson correlation, which also ignores bias.
+#   rmse, mae absolute error, in the response's units.
+#   rsq       squared Pearson correlation; pooled table only, for reference.
+#
+# Tuning still selects hyperparameters on RMSE (sections 5 and 13f): XGBoost
+# is fitted on squared error, and changing the selection metric would change
+# the fits. Only how the fitted models are SCORED is affected here.
+PRIMARY_METRIC <- "spearman"
 
-# The three metrics the bootstrap carries, and which direction is good. Kept as
-# data rather than scattered through the code, because the sign convention is
-# the single easiest thing to get wrong when reading a delta table.
-BOOT_METRICS <- c("rsq_trad", "rmse", "mae")
-FAVOURS      <- c(rsq_trad = "delta > 0 favours Structure",
+# The metrics the bootstrap carries, and which direction is good. Kept as data
+# rather than scattered through the code, because the sign convention is the
+# single easiest thing to get wrong when reading a delta table.
+BOOT_METRICS <- c("spearman", "rsq_trad", "rmse", "mae")
+FAVOURS      <- c(spearman = "delta > 0 favours Structure",
+                  rsq_trad = "delta > 0 favours Structure",
                   rmse     = "delta < 0 favours Structure",
                   mae      = "delta < 0 favours Structure")
+METRIC_NAME  <- c(spearman = "Spearman rho", rsq_trad = "R-squared",
+                  rmse = "RMSE", mae = "MAE")
+
+#' Every BOOT_METRICS value for each column of a prediction matrix.
+#'
+#' @param o Observed values.
+#' @param P Matrix of predictions, one column per model, rows matching `o`.
+#' @return A matrix, BOOT_METRICS x models.
+score_metrics <- function(o, P) {
+  P  <- as.matrix(P)
+  se <- (o - P)^2
+  rbind(spearman = stats::cor(o, P, method = "spearman")[1, ],
+        rsq_trad = 1 - colSums(se) / sum((o - mean(o))^2),
+        rmse     = sqrt(colMeans(se)),
+        mae      = colMeans(abs(o - P)))[BOOT_METRICS, , drop = FALSE]
+}
 
 log_msg <- function(...) {
   cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), ..., "\n", sep = "")
@@ -347,6 +380,16 @@ if (!force_refit && file.exists(FITS_PATH)) {
   }
 }
 
+# XGB_NO_TUNE=1 re-scores a finished run and never tunes: it stops here when
+# the cache does not match, instead of starting hours of tuning (and later
+# overwriting that run's tables). Used to regenerate tables and figures after a
+# change to the evaluation code.
+NO_TUNE <- nzchar(Sys.getenv("XGB_NO_TUNE"))
+if (is.null(cached) && NO_TUNE) {
+  stop("XGB_NO_TUNE is set but there is no matching fit cache in ", RUN_DIR,
+       call. = FALSE)
+}
+
 if (is.null(cached)) {
   # XGB_REUSE_FROM=<run folder> reuses that run's tuned fit for any model whose
   # predictors, fitting pool, test set, seed, grid and folds are identical
@@ -413,11 +456,11 @@ colnames(PMAT) <- MODELS
 
 obs <- testing_[[TARGET_COL]]
 
-# Per-gene losses, held once as matrices. Every metric below — pooled, bootstrap
-# and per-slice — is a column mean of one of these, so they are computed here
-# and nowhere else.
+# Per-gene losses, held once as matrices for the per-gene sign-flip test.
+# Every summary metric below — pooled, bootstrap, per-slice — comes from
+# score_metrics(), so it is defined in one place.
 SE <- (obs - PMAT)^2
-AE <- abs(obs - PMAT)
+AE <- abs(obs - PMAT)   # SE and AE feed the sign-flip test (section 11)
 
 preds <- tibble(
   gene_id   = rep(testing_$gene_id,   times = length(MODELS)),
@@ -523,14 +566,11 @@ write_csv(checks_df, file.path(TABLE_DIR, "xgb_structure_validation_checks.csv")
 
 # ----------------------------- 9. Pooled held-out metrics -------------------
 
-pooled <- map_dfr(MODELS, function(m) {
-  METRICS(tibble(truth = obs, est = PMAT[, m]), truth = truth, estimate = est) |>
-    transmute(model = m, metric = .metric, value = .estimate)
-}) |>
-  mutate(model = factor(model, levels = MODELS))
+pooled_m <- rbind(score_metrics(obs, PMAT),
+                  rsq = stats::cor(obs, PMAT)[1, ]^2)
 
-model_table <- pooled |>
-  pivot_wider(names_from = metric, values_from = value) |>
+model_table <- tibble(model = factor(MODELS, levels = MODELS)) |>
+  bind_cols(as_tibble(t(pooled_m))) |>
   mutate(n_structure  = if_else(as.character(model) == STRUCTURE_MODEL,
                                 length(STRUCTURE), 0L),
          n_predictors = lengths(PREDS[as.character(model)]),
@@ -547,15 +587,7 @@ write_csv(model_table, file.path(TABLE_DIR, "xgb_structure_model_metrics.csv"))
 # replicate. That is what makes the interval an interval on a paired
 # improvement rather than on the difference of two independent estimates.
 
-boot_stat <- function(idx) {
-  o   <- obs[idx]
-  sst <- sum((o - mean(o))^2)
-  se  <- SE[idx, , drop = FALSE]
-  ae  <- AE[idx, , drop = FALSE]
-  rbind(rsq_trad = 1 - colSums(se) / sst,
-        rmse     = sqrt(colMeans(se)),
-        mae      = colMeans(ae))
-}
+boot_stat <- function(idx) score_metrics(obs[idx], PMAT[idx, , drop = FALSE])
 
 n_test <- nrow(PMAT)
 point  <- boot_stat(seq_len(n_test))
@@ -580,15 +612,15 @@ delta_table <- tibble(metric = BOOT_METRICS) |>
     ci_high    = map_dbl(metric, ~ unname(quantile(delta_draws(.x), 0.975))),
     favours    = unname(FAVOURS[metric]),
     conclusive = !(ci_low <= 0 & ci_high >= 0),
-    # The single pre-specified comparison. RMSE and MAE are reported alongside
-    # it as corroboration, not as three chances to clear zero.
-    primary    = metric == "rsq_trad",
+    # The single primary comparison. The others are reported alongside it as
+    # corroboration, not as more chances to clear zero.
+    primary    = metric == PRIMARY_METRIC,
     metric     = factor(metric, levels = BOOT_METRICS)
   ) |>
   select(contrast, metric, primary, everything())
 
 cat("\n=== Paired bootstrap,", N_BOOT, "replicates, 95% percentile CI ===\n")
-cat("The primary comparison is marked *; RMSE and MAE corroborate it.\n\n")
+cat("The primary comparison is marked *; the other metrics corroborate it.\n\n")
 print(as.data.frame(
   delta_table |>
     transmute(` ` = if_else(primary, "*", " "),
@@ -670,10 +702,10 @@ chunk_metrics <- map_dfr(seq_len(nrow(chunk_folds)), function(i) {
 
 write_csv(chunk_metrics, file.path(TABLE_DIR, "xgb_structure_chunk_metrics.csv"))
 
-cat("\n=== Per-slice held-out R-squared ===\n")
+cat("\n=== Per-slice held-out", METRIC_NAME[[PRIMARY_METRIC]], "===\n")
 print(as.data.frame(
   chunk_metrics |>
-    filter(metric == "rsq_trad") |>
+    filter(metric == PRIMARY_METRIC) |>
     pivot_wider(names_from = model, values_from = value)),
   row.names = FALSE, digits = 4)
 
@@ -682,7 +714,7 @@ print(as.data.frame(
 # A Gini over whole-mRNA is estimated from however much of the transcript was
 # scored, which ranges from under 1% to all of it (the only upstream cutoff is
 # > 15 positions). Low coverage means a noisier target, which caps achievable
-# R-squared for both models alike. Test genes are cut into thirds by the
+# performance for both models alike. Test genes are cut into thirds by the
 # FRACTION of the mRNA scored (n_valid / length_mrna), and both models — and
 # the paired delta — are scored within each third. Diagnostic only: coverage
 # is never a predictor. Cut points come from train+val, so test does not
@@ -698,18 +730,19 @@ if (!is.null(cov_col)) {
 
   coverage_table <- map_dfr(levels(cov_bin), function(b) {
     idx <- which(cov_bin == b)
-    pt  <- boot_stat(idx)["rsq_trad", ]
+    pt  <- boot_stat(idx)[PRIMARY_METRIC, ]
     set.seed(SEED)
     d <- vapply(seq_len(N_BOOT), function(i) {
-      r <- boot_stat(sample(idx, length(idx), replace = TRUE))["rsq_trad", ]
+      r <- boot_stat(sample(idx, length(idx), replace = TRUE))[PRIMARY_METRIC, ]
       r[STRUCTURE_MODEL] - r[REFERENCE_MODEL]
     }, numeric(1))
     tibble(coverage   = b,
            n          = length(idx),
            frac_range = sprintf("%.2f-%.2f", min(frac_scored(testing_)[idx]),
                                 max(frac_scored(testing_)[idx])),
-           rsq_without = pt[REFERENCE_MODEL],
-           rsq_with    = pt[STRUCTURE_MODEL],
+           metric      = PRIMARY_METRIC,
+           without     = pt[REFERENCE_MODEL],
+           with        = pt[STRUCTURE_MODEL],
            delta       = pt[STRUCTURE_MODEL] - pt[REFERENCE_MODEL],
            ci_low      = unname(quantile(d, 0.025)),
            ci_high     = unname(quantile(d, 0.975)))
@@ -718,8 +751,8 @@ if (!is.null(cov_col)) {
 
   write_csv(coverage_table,
             file.path(TABLE_DIR, "xgb_structure_coverage_metrics.csv"))
-  cat("\n=== Held-out R-squared by fraction of the mRNA scored (", cov_col,
-      ") ===\n", sep = "")
+  cat("\n=== Held-out ", METRIC_NAME[[PRIMARY_METRIC]],
+      " by fraction of the mRNA scored (", cov_col, ") ===\n", sep = "")
   print(as.data.frame(coverage_table), row.names = FALSE, digits = 3)
 }
 
@@ -900,6 +933,13 @@ if (RUN_CV) {
     }
   }
 
+  n_left <- nrow(outer) - sum(!vapply(cv_done, is.null, logical(1)))
+  if (NO_TUNE && n_left > 0) {
+    stop("XGB_NO_TUNE is set but ", n_left, " of ", nrow(outer),
+         " nested-CV folds are not cached in ", CV_PATH,
+         "; run with XGB_CV=0 to rescore the holdout only", call. = FALSE)
+  }
+
   future::plan(future::multisession, workers = N_WORKERS)
   for (i in seq_len(nrow(outer))) {
     if (length(cv_done) >= i && !is.null(cv_done[[i]])) next
@@ -937,10 +977,7 @@ if (RUN_CV) {
     mutate(model = factor(model, levels = MODELS))
   write_csv(cv_preds, file.path(TABLE_DIR, "xgb_structure_cv_predictions.csv"))
 
-  fold_metric <- function(o, p) c(
-    rsq_trad = 1 - sum((o - p)^2) / sum((o - mean(o))^2),
-    rmse     = sqrt(mean((o - p)^2)),
-    mae      = mean(abs(o - p)))
+  fold_metric <- function(o, p) score_metrics(o, p)[, 1]
 
   cv_folds <- cv_preds |>
     group_by(repeat_id, fold, model) |>
@@ -978,29 +1015,46 @@ if (RUN_CV) {
     mutate(contrast   = paste(STRUCTURE_MODEL, "vs", REFERENCE_MODEL),
            favours    = unname(FAVOURS[metric]),
            conclusive = !(ci_low <= 0 & ci_high >= 0),
-           primary    = metric == "rsq_trad",
+           primary    = metric == PRIMARY_METRIC,
            metric     = factor(metric, levels = BOOT_METRICS)) |>
     arrange(metric) |>
     select(contrast, metric, primary, n_folds, lhs_value, rhs_value, delta,
            ci_low, ci_high, p_value, favours, conclusive)
   write_csv(cv_summary, file.path(TABLE_DIR, "xgb_structure_cv_summary.csv"))
 
+  # Each model's own mean over outer folds with a Nadeau-Bengio corrected 95%
+  # CI — the CV counterpart of xgb_structure_model_ci.csv, and what the CV
+  # figures draw. Same correction as the contrast above, applied to one model's
+  # fold values instead of the paired deltas.
+  cv_model_ci <- cv_folds |>
+    pivot_longer(all_of(BOOT_METRICS), names_to = "metric") |>
+    group_by(model, metric) |>
+    summarise(n_folds = n(),
+              res = list(nb_test(value, n_test, n_train)), .groups = "drop") |>
+    unnest_wider(res) |>
+    transmute(model, metric = factor(metric, levels = BOOT_METRICS), n_folds,
+              value = estimate, ci_low, ci_high) |>
+    arrange(model, metric)
+  write_csv(cv_model_ci, file.path(TABLE_DIR, "xgb_structure_cv_model_ci.csv"))
+
   # Each repeat scores every gene exactly once, so its out-of-fold predictions
-  # can also be pooled into one R-squared per repeat — the CV analogue of the
-  # holdout's single pooled number.
+  # can also be pooled into one value per repeat and metric — the CV analogue
+  # of the holdout's single pooled number.
   cv_pooled <- cv_preds |>
     group_by(repeat_id, model) |>
-    summarise(n = n(), rsq_trad = fold_metric(observed, predicted)[["rsq_trad"]],
-              .groups = "drop")
-  write_csv(cv_pooled, file.path(TABLE_DIR, "xgb_structure_cv_pooled_rsq.csv"))
+    summarise(n = n(), m = list(fold_metric(observed, predicted)),
+              .groups = "drop") |>
+    unnest_wider(m)
+  write_csv(cv_pooled, file.path(TABLE_DIR, "xgb_structure_cv_pooled_metrics.csv"))
 
   cat("\n=== Repeated nested CV (supplementary), Nadeau-Bengio corrected ===\n")
   print(as.data.frame(cv_summary |> select(-contrast, -favours)),
         row.names = FALSE, digits = 4)
-  cat("\nPooled out-of-fold R-squared per repeat:\n")
+  cat("\nPooled out-of-fold", METRIC_NAME[[PRIMARY_METRIC]], "per repeat:\n")
   print(as.data.frame(cv_pooled |>
-                        select(-n) |>
-                        pivot_wider(names_from = model, values_from = rsq_trad)),
+                        select(repeat_id, model, all_of(PRIMARY_METRIC)) |>
+                        pivot_wider(names_from = model,
+                                    values_from = all_of(PRIMARY_METRIC))),
         row.names = FALSE, digits = 4)
 }
 
@@ -1044,6 +1098,7 @@ manifest <- list(
   grid_size       = GRID_SIZE,
   inner_folds     = INNER_V,
   n_boot          = N_BOOT,
+  primary_metric  = PRIMARY_METRIC,
   coverage_table  = coverage_table,
   cv              = if (RUN_CV) list(v = CV_V, repeats = CV_REPEATS,
                                      summary = cv_summary, pooled = cv_pooled),
@@ -1073,19 +1128,20 @@ write_csv(
 
 prim <- delta_table |> filter(primary)
 
+PRIM_NAME <- METRIC_NAME[[PRIMARY_METRIC]]
 verdict <- if (prim$ci_low > 0) {
-  paste("Structure improves held-out R-squared by a margin whose 95% interval",
+  paste("Structure improves held-out", PRIM_NAME, "by a margin whose 95% interval",
         "excludes zero: the folding block carries incremental predictive",
         "information not captured by the baseline features. Before calling",
         "that a structure effect, read the redundancy table — the block",
         "includes raw and per-nucleotide MFE, which are near-deterministic in",
         "length and GC.")
 } else if (prim$ci_high < 0) {
-  paste("Structure DECREASES held-out R-squared by a margin whose 95% interval",
+  paste("Structure DECREASES held-out", PRIM_NAME, "by a margin whose 95% interval",
         "excludes zero: adding the folding block made prediction worse on",
         "these genes.")
 } else {
-  paste("The comparison is inconclusive: the 95% interval on delta R-squared",
+  paste("The comparison is inconclusive: the 95% interval on delta", PRIM_NAME,
         "spans zero. On this evidence the folding block cannot be said to add",
         "predictive information beyond the baseline feature set.")
 }
@@ -1140,8 +1196,8 @@ summary_txt <- c(
          function(i) fmt_row(delta_table[i, ]), character(1)),
   "",
   "Sign convention: delta = With Structure - Without Structure.",
-  "  R-squared  delta > 0 favours Structure",
-  "  RMSE, MAE  delta < 0 favours Structure",
+  "  Spearman rho, R-squared  delta > 0 favours Structure",
+  "  RMSE, MAE                delta < 0 favours Structure",
   sprintf("95%% CIs from %d paired bootstrap replicates over held-out genes.", N_BOOT),
   "Both models are scored on the SAME draw in every replicate, so the interval",
   "is an interval on a paired improvement.",
@@ -1151,12 +1207,13 @@ summary_txt <- c(
   "",
   if (!is.null(coverage_table))
     c(strrep("-", 74),
-      "Coverage check — held-out R-squared by fraction of the mRNA scored",
+      paste("Coverage check — held-out", PRIM_NAME,
+            "by fraction of the mRNA scored"),
       strrep("-", 74),
-      sprintf("  %-7s n=%3d  frac %s  R2 %.3f -> %.3f  delta %+.4f  [%+.4f, %+.4f]",
+      sprintf("  %-7s n=%3d  frac %s  %s %.3f -> %.3f  delta %+.4f  [%+.4f, %+.4f]",
               coverage_table$coverage, coverage_table$n,
-              coverage_table$frac_range, coverage_table$rsq_without,
-              coverage_table$rsq_with, coverage_table$delta,
+              coverage_table$frac_range, PRIMARY_METRIC, coverage_table$without,
+              coverage_table$with, coverage_table$delta,
               coverage_table$ci_low, coverage_table$ci_high),
       "Diagnostic only; coverage is never a predictor.",
       ""),

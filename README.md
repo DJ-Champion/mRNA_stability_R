@@ -430,13 +430,16 @@ Two, and only two:
 Structure is the only difference between them: both are handed the same rows,
 the same gene ids, the same preprocessing, the same family-blocked tuning
 resamples, the same 60-configuration grid and the same seed. The single
-pre-specified contrast is `Structure` vs `Baseline` on held-out R², evaluated
-once on the untouched `test` split of the committed family-blocked holdout.
+primary contrast is `Structure` vs `Baseline` on held-out Spearman ρ between
+predicted and observed (R² until 2026-12-07; R², RMSE and MAE are still
+reported), evaluated once on the untouched `test` split of the committed
+family-blocked holdout.
 
 ```bash
 Rscript analysis/models/xgb_structure_comparison.R      # tune, fit, evaluate, plot
 XGB_GRID_SIZE=6 Rscript analysis/models/xgb_structure_comparison.R   # fast smoke test
 Rscript analysis/models/xgb_structure_plots.R           # figures only, from the tables
+XGB_NO_TUNE=1 Rscript analysis/models/xgb_structure_comparison.R    # rescore a finished run, never tune
 ```
 
 Fits are cached in `data/outputs/xgb_structure/halflife/final_fits.rds`, keyed on
