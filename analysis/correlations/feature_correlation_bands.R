@@ -151,6 +151,13 @@ choose_legend_position <- function(rows, tab, bands, legend_rows,
 #' @param landscape    Rotate the figure 90 degrees counter-clockwise (features
 #'                     along x, correlation up y, label bars on top).
 #' @param label_size   Text size (mm) of the supergroup label bars.
+#' @param y_text_size  Text size (pt) of the feature names (portrait).
+#' @param y_text_angle Angle (degrees, counter-clockwise) of the feature names
+#'                     (portrait): negative (default -20) leaves the left end
+#'                     of each name higher, positive (e.g. 20) the right end.
+#'                     Either way the name ends at its tick.
+#' @param x_text_angle Angle (degrees, counter-clockwise) of the feature names
+#'                     in the landscape figure.
 #' @param row_fill     Fraction of a row's height the dodged regions span.
 #' @param row_mm       Approximate millimetres per row on the saved figure;
 #'                     used only to fit the supergroup labels into their bands.
@@ -171,6 +178,9 @@ feature_correlation_bands <- function(df,
                                       band_alpha = SUPERGROUP_BAND_ALPHA,
                                       label_alpha = SUPERGROUP_LABEL_ALPHA,
                                       label_size = 4.2,
+                                      y_text_size  = 16,
+                                      y_text_angle = -20,
+                                      x_text_angle = 60,
                                       landscape  = FALSE,
                                       legend_position = "auto",
                                       legend_from = NULL,
@@ -387,11 +397,21 @@ feature_correlation_bands <- function(df,
       plot.subtitle    = ggplot2::element_text(size = 16, colour = "grey30"),
       axis.title.x     = ggplot2::element_text(size = 18, face = "bold",
                                                margin = ggplot2::margin(t = 10)),
-      axis.text.y      = ggplot2::element_text(size = 14, hjust = 1,
+      # For a negative angle ggplot takes the horizontal anchor from vjust, so
+      # vjust = 1 puts the name's right end at the tick; a positive angle takes
+      # hjust = 1 directly.
+      axis.text.y      = ggplot2::element_text(size = y_text_size, hjust = 1,
+                                               vjust = if (y_text_angle < 0) 1 else 0.5,
+                                               angle = y_text_angle,
                                                colour = "black"),
       axis.text.x      = ggplot2::element_text(size = 16),
       legend.title     = ggplot2::element_text(size = 18, face = "bold"),
       legend.text      = ggplot2::element_text(size = 16),
+      # Ticks on the panel border at each feature row, so the angled names
+      # point at their row.
+      axis.ticks.y     = ggplot2::element_line(colour = "grey40",
+                                               linewidth = 0.5),
+      axis.ticks.length.y = ggplot2::unit(2.5, "mm"),
       panel.grid.major.x = ggplot2::element_blank(),
       panel.grid.minor   = ggplot2::element_blank(),
       panel.grid.major.y = ggplot2::element_blank(),
@@ -410,9 +430,13 @@ feature_correlation_bands <- function(df,
       plot.subtitle = ggplot2::element_text(
         size = 16, colour = "grey30",
         margin = ggplot2::margin(b = bar_mm + 4, unit = "mm")),
-      axis.text.x = ggplot2::element_text(size = 14, angle = 90, hjust = 1,
-                                          vjust = 0.5, colour = "black"),
-      axis.text.y = ggplot2::element_text(size = 16),
+      axis.text.x = ggplot2::element_text(size = 14, angle = x_text_angle,
+                                          hjust = 1, vjust = 1,
+                                          colour = "black"),
+      axis.text.y = ggplot2::element_text(size = 16, angle = 0, hjust = 1),
+      axis.ticks.x = ggplot2::element_line(colour = "grey40", linewidth = 0.5),
+      axis.ticks.length.x = ggplot2::unit(2.5, "mm"),
+      axis.ticks.y = ggplot2::element_blank(),
       axis.title.x = ggplot2::element_blank(),
       axis.title.y = ggplot2::element_text(size = 18, face = "bold",
                                            margin = ggplot2::margin(r = 10)))
@@ -601,7 +625,8 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
   draw_all <- function(x_max = NULL, legend_from = NULL) {
     reference <- NULL
     figs <- list(); linked <- list()
-    common <- list(x_max = x_max, panel_width_mm = panel_width_mm)
+    common <- list(x_max = x_max, panel_width_mm = panel_width_mm,
+                   y_text_angle = y_text_angle)
     for (job in jobs) {
       message("\nBanded plot: ", job$response)
       if (is.null(reference)) {
@@ -632,6 +657,10 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
 
   # Drawn panel width (mm) for every figure; the saved page is sized around it.
   panel_width_mm <- 175
+
+  # Tilt of the feature names in the portrait figures (degrees, counter-
+  # clockwise): -20 leaves the left end of each name higher, 20 the right end.
+  y_text_angle <- -20
 
   first <- draw_all()
   x_max <- max(vapply(first$figs, function(r) r$report$x_max, numeric(1)))
