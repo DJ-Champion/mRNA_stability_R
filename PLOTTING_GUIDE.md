@@ -24,9 +24,12 @@ an unbiased slope and intercept for judging agreement, while P ~ O does not.
   under-predicted, points **below** are over-predicted.
 - If a fitted line is drawn, it is `lm(observed ~ predicted)`, and its slope and
   intercept are what get reported (ideal: 1 and 0).
-- Goodness of fit is R² = 1 − SS_res/SS_tot on held-out data (as
-  `xgb_structure_plots.R` already does), not the squared correlation; RMSE
-  alongside it. A rank correlation is fine for QC plots.
+- Held-out performance is headlined as Spearman ρ between predicted and
+  observed (since 2026-12-07), the same statistic as every feature–response
+  association in the paper. Observed-vs-predicted panels carry ρ with its CI
+  and nothing else; ρ ignores level and scale, so R² = 1 − SS_res/SS_tot (not
+  the squared correlation) stays in the tables, and RMSE sits beside ρ where
+  performance is compared across slices or folds.
 - Title wording follows the axes: "Observed vs predicted <thing>" (y vs x).
 
 What counts as "predicted": any model, fit or estimate (XGBoost, the
@@ -171,7 +174,7 @@ follow. What remains on each is styling only, listed in 7.2.
 
 | Plot | Status |
 |---|---|
-| `analysis/models/xgb_structure_plots.R` observed vs predicted half-life | Flipped. Already `coord_equal`, dashed 1:1, R² with CI |
+| `analysis/models/xgb_structure_plots.R` observed vs predicted half-life | Flipped. Already `coord_equal`, dashed 1:1, Spearman ρ with CI (also the `cv_` version for the Gini runs) |
 | `analysis/qc/mfe_observed_vs_predicted.R` observed vs predicted MFE (fig. 2) | Flipped. Report's "slope (y on x)" is now observed on predicted, and its "above y = x" share is now the complement (e.g. 3' UTR slope 0.83 -> 1.18, mRNA 0.89 -> 1.10) |
 | `analysis/qc/mfe_observed_vs_predicted.R` shuffle median vs predicted MFE (fig. 3) | Flipped, same report changes; lower-case axis labels fixed |
 | `analysis/qc/mfe_expected_check.R` observed vs predicted <region> MFE | Flipped; now matches the `observed ~ expected` calibration slope it already reported. Still: red dashed 1:1 at `linewidth = 1`, centred 20 pt title, x and y zoomed separately so 1:1 is not at 45°, x label is the raw "MFE.pred" name |
