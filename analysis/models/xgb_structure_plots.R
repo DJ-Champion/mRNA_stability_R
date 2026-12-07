@@ -424,8 +424,7 @@ if (!is.null(manifest$cv) && file.exists(cv_ci_path)) {
     scale_colour_manual(values = MODEL_COLS) +
     coord_equal(xlim = cv_lims, ylim = cv_lims) +
     facet_wrap(~ model) +
-    labs(title = paste0("Observed vs predicted ", response_info()$label,
-                        ":\ncross-validation"),
+    labs(title = paste("Observed vs predicted", response_info()$label),
          subtitle = sprintf("%s, out-of-fold predictions from every repeat",
                             CV_DESIGN),
          x = sprintf("Predicted (%s)", response_info()$axis),
