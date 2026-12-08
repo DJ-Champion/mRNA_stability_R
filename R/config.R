@@ -60,7 +60,11 @@ SPLITS_DIR <- file.path(DATA_ROOT, "splits")
 # v24: regulatory-motif bitscore sums, are_score_<region>, pbe_score_<region>
 #      and polya_score_<region> for 5utr/cds/3utr/mrna (see load_motif_scores()).
 #      v23 is skipped: another branch already wrote a human_dataset_v23.rds.
-CACHE_VERSION <- 24L
+#
+# v25: CDS codon-junction dinucleotides (P3 of codon i + A1 of codon i+1),
+#      codon_junc_freq_<xy>_cds, codon_junc_rho_<xy>_cds and
+#      codon_junc_n_valid_cds (transcript-level, see load_codon_junction()).
+CACHE_VERSION <- 25L
 
 
 # --- Region vocabulary -------------------------------------------------------

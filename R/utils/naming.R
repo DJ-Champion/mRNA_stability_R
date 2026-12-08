@@ -133,6 +133,7 @@ REPLACEMENTS <- list(
 #' format_col_name("nmd_snv_fragile_codon_density_mrna")# "NMD.frag. mRNA"
 #' format_col_name("codon_aaa_cds")         # "codon.AAA%"
 #' format_col_name("aa_l_cds")              # "aa.L%"
+#' format_col_name("codon_junc_rho_cg_cds") # "junc.CG.o/e"
 #' @export
 format_col_name <- function(col_name) {
   vapply(col_name, format_single_name, character(1), USE.NAMES = FALSE)
@@ -153,6 +154,12 @@ format_single_name <- function(name) {
 
   m <- regmatches(name, regexec("^aa_([a-z])_cds$", name))[[1]]
   if (length(m) == 2) return(paste0("aa.", toupper(m[2]), "%"))
+
+  # Codon-junction dinucleotides, the same way: junc.CG% (freq), junc.CG.o/e (rho).
+  m <- regmatches(name, regexec("^codon_junc_(freq|rho)_([acgu]{2})_cds$", name))[[1]]
+  if (length(m) == 3) {
+    return(paste0("junc.", toupper(m[3]), if (m[2] == "freq") "%" else ".o/e"))
+  }
 
   lab <- .table_label(name)
   if (!is.null(lab)) return(lab)

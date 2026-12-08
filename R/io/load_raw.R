@@ -662,6 +662,62 @@ load_alu <- function(species) {
 }
 
 
+#' Load CDS codon-junction dinucleotides (mRNA_stability
+#' `bin/01b_metrics.py -m codon_junction`; see the codon_junction.tsv section
+#' of that repo's METRICS.md).
+#'
+#' A junction is position 3 of codon i plus position 1 of codon i+1, over the
+#' in-frame CDS with the terminal stop removed. For each of the 16
+#' dinucleotides XY:
+#'   freq  count(XY) / n_valid: motif density at codon boundaries, the primary
+#'         measure (a codon-pair-bias proxy). Not composition-corrected, so it
+#'         tracks GC3 and codon usage; the 16 sum to 1 per transcript.
+#'   rho   freq(XY) / (f_P3(X) * f_A1(Y)), a junction-specific odds ratio with a
+#'         position-specific expectation (our own variant of the Burge et al.
+#'         1992 formula). Exploratory only: not for the primary analysis, not
+#'         comparable with published whole-sequence rho. 0 is a real value
+#'         (both bases occur, the pair does not); NA means base X never sits
+#'         at P3, or Y at A1.
+#' The table rows decide how they are used: freq is core, rho exploratory only.
+#'
+#' Upstream `cds_junc_<stat>_<XY>` is renamed `codon_junc_<stat>_<xy>_cds`:
+#' lowercase, region token last (§1.2), and a stem that cannot be confused with
+#' the exon-exon `junctions_*` columns. `cds_junc_n_valid` (junctions used) is
+#' kept as `codon_junc_n_valid_cds`, a never-used bookkeeping column like
+#' icshape_nvalid: both stats are noisy for short CDSs, and filtering on it is
+#' a choice for an analysis to make, not the loader. The file has one row per
+#' manifest transcript (all-NA payload when there is no usable CDS); gene_id is
+#' dropped (R12).
+load_codon_junction <- function(species) {
+  df <- read_if_exists(species_path(species, "codon_junction.tsv"), na = c("", "NA"))
+  if (is.null(df)) return(NULL)
+
+  # Upstream order: aa ac ag au ca ... uu (first base varies slowest).
+  dinucs <- as.vector(t(outer(c("a", "c", "g", "u"), c("a", "c", "g", "u"), paste0)))
+  want   <- c("cds_junc_n_valid",
+              paste0("cds_junc_freq_", dinucs), paste0("cds_junc_rho_", dinucs))
+  df <- lowercase_names(df)
+  # Upstream spells the bases with U; fold a T spelling onto it just in case.
+  hit <- grepl("^cds_junc_(freq|rho)_[acgt]{2}$", names(df))
+  names(df)[hit] <- chartr("t", "u", names(df)[hit])
+  missing <- setdiff(want, names(df))
+  if (length(missing)) {
+    stop("load_codon_junction: codon_junction.tsv lacks ",
+         paste(head(missing, 5), collapse = ", "),
+         if (length(missing) > 5) ", ...", call. = FALSE)
+  }
+  if (anyDuplicated(df$transcript_id)) {
+    stop("load_codon_junction: duplicate transcript_id in codon_junction.tsv",
+         call. = FALSE)
+  }
+
+  df <- df[, c("transcript_id", want)]
+  names(df) <- c("transcript_id",
+                 paste0(sub("^cds_junc_", "codon_junc_", want), "_cds"))
+  df
+}
+
+
 #' Load regulatory-motif bitscore sums (Long Form).
 #'
 #' One row per (transcript, region) for mRNA, 5' UTR, CDS and 3' UTR: the
