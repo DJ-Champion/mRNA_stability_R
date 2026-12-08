@@ -153,8 +153,8 @@ choose_legend_position <- function(rows, tab, bands, legend_rows,
 #' @param label_size   Text size (mm) of the supergroup label bars.
 #' @param y_text_size  Text size (pt) of the feature names (portrait).
 #' @param y_text_angle Angle (degrees, counter-clockwise) of the feature names
-#'                     (portrait): negative (default -20) leaves the left end
-#'                     of each name higher, positive (e.g. 20) the right end.
+#'                     (portrait): negative (e.g. -20) leaves the left end
+#'                     of each name higher, positive (default 20) the right end.
 #'                     Either way the name ends at its tick.
 #' @param x_text_angle Angle (degrees, counter-clockwise) of the feature names
 #'                     in the landscape figure.
@@ -179,7 +179,7 @@ feature_correlation_bands <- function(df,
                                       label_alpha = SUPERGROUP_LABEL_ALPHA,
                                       label_size = 4.2,
                                       y_text_size  = 16,
-                                      y_text_angle = -20,
+                                      y_text_angle = 20,
                                       x_text_angle = 60,
                                       landscape  = FALSE,
                                       legend_position = "auto",
@@ -660,7 +660,7 @@ if (sys.nframe() == 0 || identical(environment(), globalenv())) {
 
   # Tilt of the feature names in the portrait figures (degrees, counter-
   # clockwise): -20 leaves the left end of each name higher, 20 the right end.
-  y_text_angle <- -20
+  y_text_angle <- 20
 
   first <- draw_all()
   x_max <- max(vapply(first$figs, function(r) r$report$x_max, numeric(1)))
