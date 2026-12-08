@@ -167,7 +167,8 @@ build_dataset <- function(species, rebuild = FALSE,
     nte           = load_nte(species),
     rnaplfold     = rnaplfold_df,
     rnaup_avoid   = rnaup_avoidance_df,
-    alu           = load_alu(species)                             # 3' UTR Alu content, inverted pairs
+    alu           = load_alu(species),                            # 3' UTR Alu content, inverted pairs
+    codon_junc    = load_codon_junction(species)                  # CDS codon-boundary dinucleotides
   )
   
   halflife_df  <- load_halflife(species)

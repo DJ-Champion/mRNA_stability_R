@@ -162,6 +162,7 @@ Every column that appears on a plot **MUST** have a human-readable `format_col_n
 | Row | Why one label cannot cover it |
 |---|---|
 | codon and amino-acid frequencies | The codon or residue is uppercased into the label: `codon.AAA%`, `aa.L%` |
+| codon-junction dinucleotides | The dinucleotide is uppercased into the label: `junc.CG%` (frequency), `junc.CG.o/e` (odds ratio) |
 | nucleotide fractions | One label per base: `nt.A%` |
 | icSHAPE | One label per compartment: `icSHAPE.nuc`, `icSHAPE.cyto` |
 | multi-column rows (uORF count, intron length, …) | The columns differ by more than their region |
